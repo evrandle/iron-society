@@ -75,7 +75,7 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   expect(o.occurrences.find(x=>x.id===original.id)?.due).toBe(enrolled[0][1].due);
   expect(m.occurrences.find(x=>x.id===memberToday.id)?.due).toBe(today);
   expect(m.occurrences.find(x=>x.id===original.id)?.prescription).toBeNull();
-  const updated=await ok<{version:number}>(mutation(owner,"publish",club,{...input,plan:o.plans[0].plan,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
+  const updated=await ok<{version:number}>(mutation(owner,"publish",club,{...input,plan:o.plans.find(p=>p.id===version.id)!.plan,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
   expect(updated.version).toBe(2);
   expect((await state(owner,club)).occurrences.find(x=>x.id===original.id)?.prescription?.exercises[0].reps).toBe(5);
   const started=await ok<{id:string}>(mutation(member,"start",club,{occurrence:memberToday.id,title:"Shared 4×5",units:"imperial",operation:randomUUID()}));
@@ -192,4 +192,52 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   expect(stored.observations.filter(item=>item.workout===operation.id)).toHaveLength(1);
   expect(stored.activity.items.filter(item=>item.id===operation.id)).toHaveLength(1);
   await fresh.close();
+});
+
+test("unsynced Finish survives cancelled sign-out and can correct a conflicting completion",async({page,browser,baseURL})=>{
+  const second=await browser.newContext({baseURL});
+  const actor=await auth(second.request,"frankie@iron.example");
+  const club=actor.clubs.find(c=>c.name==="Empty Club")!.id;
+  const started=await ok<{id:string}>(mutation(second.request,"start",club,{title:"Two-device conflict",units:"imperial",operation:randomUUID(),
+    exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
+  await auth(page.request,"frankie@iron.example");
+  await page.goto(`/train/session/${started.id}`);
+  await expect(page.getByText("Offline logging ready")).toBeVisible();
+  await page.context().setOffline(true);
+  await page.getByLabel("Load (lb)").fill("135");
+  await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+  await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm Finish"}).click();
+  await expect(page.getByRole("heading",{name:"Finish queued"})).toBeVisible();
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Settings",exact:true}).click();
+  await page.context().setOffline(false);
+  const warning=page.waitForEvent("dialog");
+  const signingOut=page.getByRole("button",{name:"Sign out",exact:true}).click();
+  const dialog=await warning;
+  expect(dialog.message()).toContain("have not synced");
+  await dialog.dismiss();
+  await signingOut;
+  const server=await workout(second.request,club,started.id);
+  await ok(mutation(second.request,"finish",club,{id:started.id,version:server.version,draft:{...server.draft,rows:server.draft.rows.map(s=>({...s,done:true}))},
+    operation:randomUUID(),visibility:"club"}));
+  await page.goto(`/train/session/${started.id}`);
+  await expect(page.getByRole("heading",{name:"Draft conflict"})).toBeVisible();
+  await page.getByRole("button",{name:"Review local sets as a correction"}).click();
+  await expect(page.getByLabel("Load (lb)")).toHaveValue("135");
+  await page.getByRole("button",{name:"Save changes"}).click();
+  await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+  expect((await workout(second.request,club,started.id)).draft.rows[0].load).toBe(135);
+  await second.close();
+});
+
+test("Progress separates tested singles from estimated history",async({page})=>{
+  const state=await auth(page.request,alex);
+  const club=state.clubs.find(c=>c.name==="Foundry Athletics")!.id;
+  const today=(await ok<Dashboard>(page.request.get(`/api/dashboard?club=${club}`))).today;
+  await ok(mutation(page.request,"test",club,{metric:"bench-press",value:224.5,units:"imperial",date:today,visibility:"private",mode:"tested"}));
+  await page.goto("/progress");
+  await expect(page.getByRole("heading",{name:"Benchmark history"})).toBeVisible();
+  await page.getByLabel("History protocol").selectOption("tested-v1");
+  await page.getByText("Show results table").click();
+  await expect(page.getByRole("cell",{name:"224.5 lb",exact:true})).toBeVisible();
 });
