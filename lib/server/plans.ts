@@ -73,10 +73,11 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
         where v.id=o.plan_version and v.plan=$3 and o.club=$1 and o.athlete=$2 and o.due >= $4 and o.original_due >= $4
         and o.status='scheduled' and not o.overridden and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
       [c.id,c.athlete,plan.plan,todayFor(c)]);
-      const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original)=>{
+      const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original,index)=>{
         const item=exerciseUnits(original,plan.input_units,mode);
         const key=slug(item.name);
-        if(item.kind==="strength"&&Object.hasOwn(overrides,key)) return {...item,load:overrides[key],source:"Manual override"};
+        const override=Object.hasOwn(overrides,index)?overrides[index]:Object.hasOwn(overrides,key)?overrides[key]:undefined;
+        if(item.kind==="strength"&&override!==undefined) return {...item,load:override,source:"Manual override"};
         if(item.kind==="cardio" && item.paceFraction && item.distance) {
           const {rows:[reference]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2
             and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);

@@ -65,6 +65,9 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   type Schedule={id:string;due:string;prescription:{exercises:{load:number}[]}}[];
   const enrolled=await Promise.all([owner,member].map(client=>ok<Schedule>(mutation(client,"join-plan",club,{id:version.id}))));
   expect(enrolled.map(list=>list[0].prescription.exercises[0].load)).toEqual([205,170]);
+  const repeated=await ok<{id:string}>(mutation(owner,"publish",club,{...input,title:"Top set and back-offs",exercises:[exercises[0],{...exercises[0],reps:8}]}));
+  const [prescribed]=await ok<Schedule>(mutation(owner,"join-plan",club,{id:repeated.id,overrides:{"0":230,"1":175}}));
+  expect(prescribed.prescription.exercises.map(row=>row.load)).toEqual([230,175]);
   const original=enrolled[0][0],memberToday=enrolled[1][0];
   await ok(mutation(owner,"move",club,{id:original.id,version:1,due:enrolled[0][1].due,allowOverlap:true}));
   const [o,m]=await Promise.all([state(owner,club),state(member,club)]);

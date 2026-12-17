@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { defaultExercises,exerciseUnits,slug,type Exercise } from "@/lib/training";
+import { defaultExercises,exerciseUnits,type Exercise } from "@/lib/training";
 import type { Action,Dashboard,Plan,Profile,Template } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,value } from "./common";
 import CsvImport from "./csv-import";
@@ -23,9 +23,9 @@ export function Train({data,profile,action,start}:Props){
       return <details className="list-row plan-row" key={plan.id}><summary><strong>{plan.title} · v{plan.version}</strong><small>{plan.weeks} weeks · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")} {plan.joined?" · Joined":""}</small></summary><p>Starts {dayLabel(plan.starts_on)}. Publishing a new version never updates earlier occurrences automatically.</p>
       {plan.exercises.map((row,i)=><div className="plan-exercise" key={i}>{row.name} · {row.kind==="cardio"?`${row.sets} segment(s)`:`${row.sets} × ${row.reps}${row.repsMax?`–${row.repsMax}`:""}`}{row.fraction?` · ${row.fraction*100}% of estimated max`:""}</div>)}
       <div className="actions"><button className="button" aria-pressed={plan.my_vote===true} onClick={()=>void action("vote-plan",{id:plan.id,support:true}).catch(e=>setError(e.message))}>Vote for ({plan.votes_for})</button><button className="button" aria-pressed={plan.my_vote===false} onClick={()=>void action("vote-plan",{id:plan.id,support:false}).catch(e=>setError(e.message))}>Vote against ({plan.votes_against})</button></div>
-      {!plan.joined&&plan.version===latest&&<Form label={prior?`Switch to v${plan.version}`:`Join v${plan.version}`} submit={d=>action("join-plan",{id:plan.id,replaceFuture:d.has("replace"),overrides:Object.fromEntries(plan.exercises.filter(row=>row.kind==="strength"&&value(d,slug(row.name))!=="").map(row=>[slug(row.name),Number(value(d,slug(row.name)))]))})}>
+      {!plan.joined&&plan.version===latest&&<Form label={prior?`Switch to v${plan.version}`:`Join v${plan.version}`} submit={d=>action("join-plan",{id:plan.id,replaceFuture:d.has("replace"),overrides:Object.fromEntries(plan.exercises.flatMap((row,i)=>row.kind==="strength"&&value(d,String(i))!==""?[[String(i),Number(value(d,String(i)))]]:[]))})}>
        {prior&&<><PlanDiff before={prior} after={plan} formatUnits={profile.units}/><label className="checkline"><input type="checkbox" name="replace" required/>Replace my unmodified future sessions; keep completed and rescheduled sessions</label></>}
-       <details><summary>Set personal loads</summary>{plan.exercises.filter(row=>row.kind==="strength").map((row,i)=><label key={i}>{row.name} ({profile.units==="metric"?"kg":"lb"})<input name={slug(row.name)} type="number" min="0" step="any"/></label>)}</details></Form>}
+       <details><summary>Set personal loads</summary>{plan.exercises.map((row,i)=>row.kind==="strength"&&<label key={i}>{i+1}. {row.name} ({profile.units==="metric"?"kg":"lb"})<input name={String(i)} type="number" min="0" step="any"/></label>)}</details></Form>}
       {plan.author===profile.id&&plan.version===latest&&<button className="button" onClick={()=>setForm({kind:"plan",plan})}>Create next version</button>}
     </details>}):<Empty>No published plans yet.</Empty>}</section></>}
     {tab==="quick"&&<section className="card card-pad"><h2>Log a workout</h2><p>Start an empty session and add strength sets or cardio segments. Use a past date to log historical training.</p>
