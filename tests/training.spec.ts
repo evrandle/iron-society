@@ -17,7 +17,7 @@ async function ok<T=unknown>(response:Promise<APIResponse>):Promise<T>{
 }
 const mutation=(caller:APIRequestContext,action:string,club:string,data:object)=>caller.post(`/api/${action}?club=${club}`,{data});
 const state=(caller:APIRequestContext,club:string)=>ok<Dashboard>(caller.get(`/api/dashboard?club=${club}`));
-const workout=(caller:APIRequestContext,club:string,id:string)=>ok<FullWorkout>(caller.get(`/api/workout?club=${club}&id=${id}`));
+const workout=(caller:APIRequestContext,club:string,id:string)=>ok<FullWorkout&{performed_at:string}>(caller.get(`/api/workout?club=${club}&id=${id}`));
 async function newClub(caller:APIRequestContext){
   return (await ok<{id:string}>(caller.post("/api/create-club",{data:{name:`Test Club ${randomUUID().slice(0,8)}`,timezone:"America/Los_Angeles"}}))).id;
 }
