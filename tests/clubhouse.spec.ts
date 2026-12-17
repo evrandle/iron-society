@@ -1,0 +1,134 @@
+import { expect,test,type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import type { Bootstrap,Dashboard,Feed } from "../lib/view";
+
+for(const viewport of [{width:360,height:800,slug:"mobile"},{width:1440,height:1000,slug:"desktop"}]){
+  test(`clubhouse sharing, feedback and corrections · ${viewport.slug}`,async({browser})=>{
+    test.setTimeout(90_000);
+    const owner=await browser.newContext({viewport}),member=await browser.newContext({viewport});
+    try{
+      const [alex,bea]=await Promise.all([owner.newPage(),member.newPage()]);
+      async function signIn(page:Page,name:string){
+        await page.goto("/home");
+        await page.getByRole("button",{name}).click();
+        await expect(page.getByRole("heading",{name:`Welcome back, ${name.split(" ")[0]}.`})).toBeVisible();
+      }
+      async function capture(page:Page,scene:string){
+        const folder=process.env.IRON_SCREENSHOTS;
+        if(folder)await page.screenshot({path:join(folder,`clubhouse-${viewport.slug}-${scene}.png`),animations:"disabled",style:"nextjs-portal { display: none; }"});
+      }
+      await Promise.all([signIn(alex,"Alex Morgan"),signIn(bea,"Bea Santos")]);
+      const boot:Bootstrap=await (await alex.request.get("/api/bootstrap")).json();
+      const club=boot.clubs.find(c=>c.name==="Foundry Athletics")!.id;
+      const state=async (page:Page):Promise<Dashboard>=>{
+        const response=await page.request.get(`/api/dashboard?club=${club}`);
+        expect(response.ok()).toBe(true);
+        return response.json();
+      };
+      const original=await state(alex);
+      const title=`Clubhouse QA lift ${randomUUID().slice(0,8)}`;
+      const note="Never shared: QA private training note";
+      const comment=`Strong set, Bea! ${randomUUID().slice(0,8)}`;
+      const post=alex.locator("article").filter({hasText:title});
+      const milestones=bea.getByText("New personal record · bench press");
+      const pr=post.getByText("Personal record · bench press",{exact:true});
+      await bea.goto("/train");
+      await bea.getByRole("button",{name:"Quick log"}).click();
+      await bea.getByLabel("Workout name").fill(title);
+      await bea.getByLabel("Date",{exact:true}).fill("");
+      await bea.getByRole("button",{name:"Start quick workout"}).click();
+      await bea.getByRole("button",{name:"Add lift"}).click();
+      await bea.getByLabel("Load (lb)").fill("400");
+      await bea.getByLabel("Private notes").fill(note);
+      await bea.getByRole("button",{name:"Complete set 1",exact:true}).click();
+      await bea.getByRole("button",{name:"Finish workout",exact:true}).click();
+      await bea.getByLabel("Workout visibility").selectOption("club");
+      await bea.getByRole("button",{name:"Confirm Finish"}).click();
+      await expect(milestones).toBeVisible();
+      await capture(bea,"bea-personal-record");
+      const session=new URL(bea.url()).pathname,id=session.split("/").at(-1)!;
+      const ownerState=await state(alex);
+      const performedAt=ownerState.activity.items.find(item=>item.id===id)!.performed_at;
+      expect(JSON.stringify(ownerState)).not.toContain(note);
+      await expect(pr).toBeVisible({timeout:12_000});
+      await post.getByRole("button",{name:/Applaud/}).click();
+      await expect(post.getByRole("button",{name:/Applaud/})).toHaveAttribute("aria-pressed","true");
+      await post.getByText("Comments (0)",{exact:true}).click();
+      const field=post.getByLabel("Comment",{exact:true});
+      await field.fill(comment);
+      await post.getByRole("button",{name:"Post",exact:true}).click();
+      await expect(post.getByText(comment,{exact:false})).toBeVisible();
+      await post.scrollIntoViewIfNeeded();
+      await capture(alex,"alex-shared-record-and-feedback");
+      await expect(field).toHaveValue("");
+      expect(await alex.evaluate(()=>document.documentElement.scrollWidth)).toBe(viewport.width);
+      await bea.goto("/home");
+      const beaPost=bea.locator("article").filter({hasText:title});
+      await beaPost.getByText("Comments (1)",{exact:true}).click();
+      await expect(beaPost.getByText(comment,{exact:false})).toBeVisible();
+      await expect(beaPost.getByRole("button",{name:/1 reactions/})).toHaveAttribute("aria-pressed","false");
+      await expect(beaPost.getByRole("button",{name:"Delete",exact:true})).toHaveCount(0);
+      await beaPost.scrollIntoViewIfNeeded();
+      await capture(bea,"bea-received-feedback");
+      await post.getByRole("button",{name:/Applaud/}).click();
+      await expect(post.getByRole("button",{name:/0 reactions/})).toHaveAttribute("aria-pressed","false");
+      await bea.goto(session);
+      await bea.getByRole("button",{name:"Edit workout"}).click();
+      await bea.getByLabel("Load (lb)").fill("100");
+      await bea.getByRole("button",{name:"Save changes"}).click();
+      await expect(bea.getByRole("heading",{name:"Session summary"})).toBeVisible();
+      await expect(milestones).toHaveCount(0);
+      await capture(bea,"bea-downward-correction");
+      await expect(pr).toHaveCount(0,{timeout:12_000});
+      await expect(post.getByText("500 lb lifted",{exact:true})).toBeVisible();
+      const corrected=await state(alex);
+      expect(corrected.activity.items.find(item=>item.id===id)?.performed_at).toBe(performedAt);
+      expect(corrected.records).toEqual(original.records);
+      await capture(alex,"alex-corrected-feed");
+      await bea.getByRole("button",{name:"Edit workout"}).click();
+      await bea.getByLabel("Workout visibility").selectOption("private");
+      await bea.getByRole("button",{name:"Save changes"}).click();
+      await expect(bea.getByText("PRIVATE",{exact:true})).toBeVisible();
+      await capture(bea,"bea-private-summary");
+      await expect(post).toHaveCount(0,{timeout:12_000});
+      const privateState=await state(alex);
+      expect(privateState.totals).toEqual(original.totals);
+      expect(privateState.records).toEqual(original.records);
+      expect(JSON.stringify(privateState)).not.toContain(title);
+      expect(JSON.stringify(privateState)).not.toContain(comment);
+      expect(JSON.stringify(privateState)).not.toContain(id);
+      const publicFeed=await alex.request.get(`/api/feed?club=${club}`);
+      expect(publicFeed.ok()).toBe(true);
+      expect((await publicFeed.json() as Feed).items.some(item=>item.id===id)).toBe(false);
+      expect((await alex.request.get(`/api/workout?club=${club}&id=${id}`)).status()).toBe(404);
+      expect((await alex.request.get(`/api/workout-club?id=${id}`)).status()).toBe(404);
+      expect((await alex.request.post(`/api/comment?club=${club}`,{data:{id,body:"Stale feed comment"}})).status()).toBe(404);
+      expect((await alex.request.post(`/api/react?club=${club}`,{data:{id,on:true}})).status()).toBe(404);
+      await alex.goto(session);
+      await expect(alex.getByRole("heading",{name:"Workout unavailable"})).toBeVisible();
+      await expect(alex.getByText(title)).toHaveCount(0);
+      await capture(alex,"alex-private-link-denied");
+      await alex.goto("/home");
+      await alex.getByRole("button",{name:"Load older activity"}).click();
+      await expect(alex.getByRole("button",{name:"Back to latest activity"})).toBeVisible();
+      const older=alex.locator("article").first();
+      await older.getByText("Comments (0)",{exact:true}).click();
+      const applaud=older.getByRole("button",{name:/Applaud/});
+      const pressed=await applaud.getAttribute("aria-pressed");
+      await applaud.click();
+      await expect(applaud).toHaveAttribute("aria-pressed",pressed==="true"?"false":"true",{timeout:3_000});
+      await applaud.click();
+      await expect(applaud).toHaveAttribute("aria-pressed",pressed!,{timeout:3_000});
+      await older.getByLabel("Comment",{exact:true}).fill(comment);
+      await older.getByRole("button",{name:"Post",exact:true}).click();
+      await expect(older.getByText(comment,{exact:false})).toBeVisible({timeout:3_000});
+      await older.scrollIntoViewIfNeeded();
+      await capture(alex,"alex-older-comments");
+      await older.getByRole("button",{name:"Delete",exact:true}).click();
+      await expect(older.getByText(comment,{exact:false})).toHaveCount(0,{timeout:3_000});
+    } finally {
+      await Promise.all([owner.close(),member.close()]);
+    }
+  });
+}
