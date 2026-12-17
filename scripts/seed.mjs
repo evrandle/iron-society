@@ -1,0 +1,74 @@
+import { DateTime } from "luxon";
+import { randomUUID } from "node:crypto";
+
+const people=[["Alex Morgan","alex","AM"],["Bea Santos","bea","BS"],["Cal Turner","cal","CT"],["Dani Park","dani","DP"],["Eli Cross","eli","EC"],["Frankie Jones","frankie","FJ"]];
+const lift=(name,sets=3,reps=5,load)=>({kind:"strength",name,sets,reps,load,rest:120});
+const cardio=(name,distance,seconds,sets=1)=>({kind:"cardio",name,sets,reps:5,rest:60,distance,seconds});
+const templates=[
+  ["Upper Body Strength",[lift("Bench press",4,5,205),lift("Overhead press",3,8,95)]],
+  ["Lower Body Strength",[lift("Back squat",4,5,225),lift("Deadlift",3,5,275)]],
+  ["Full Body",[lift("Back squat",3,8,185),lift("Bench press",3,5,155)]],
+  ["Easy Run",[cardio("Run",3,1800)]],["400 m Intervals",[cardio("Run",.248548,110,6)]],
+  ["Aerobic Row",[cardio("Row",1.24,540)]],["Easy Bike",[cardio("Bike",12,3000)]]
+];
+const bench={...lift("Bench press",4,5),fraction:.75};
+const planRows=[bench,lift("Overhead press",3,8,65),lift("Strict pull-up",3,5,0)];
+export async function seed(client){
+  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){console.log("Demo fixtures already exist.");return;}
+  const q=(s,args)=>client.query(s,args);
+  const first=async(s,args)=>(await q(s,args)).rows[0];
+  const members=[];
+  const t=DateTime.fromISO(process.env.IRON_CLOCK||new Date().toISOString(),{zone:"America/Los_Angeles"});
+  for(const [name,key,initials] of people){
+    const {id}=await first(`insert into athletes(email,name,initials,onboarded,days,sharing) values($1,$2,$3,true,'{1,2,4,6}','club')
+      on conflict(email) do update set name=excluded.name,initials=excluded.initials,onboarded=true returning id`,[`${key}@iron.example`,name,initials]);members.push(id);
+  }
+  const {id:c}=await first("insert into clubs(name) values('Foundry Athletics') returning id");
+  const {id:outsider}=await first("insert into clubs(name) values('Summit Athletics') returning id");
+  const {id:empty}=await first("insert into clubs(name) values('Empty Club') returning id");
+  for(let i=0;i<members.length;i++)await q("insert into memberships(club,athlete,role) values($1,$2,$3)",[i<4?c:i===4?outsider:empty,members[i],i===0||i>=4?"owner":i===2?"commissioner":"member"]);
+  const {id:meetup}=await first("insert into group_workouts(club,host,title,due) values($1,$2,'Saturday Club Training',$3) returning id",[c,members[0],t.plus({days:(6-t.weekday+7)%7}).toISODate()]);
+  for(const athlete of members.slice(0,2))await q("insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,true)",[meetup,c,athlete]);
+  for(const [name,exercises] of templates) await q("insert into templates(club,athlete,name,exercises,visibility) values($1,$2,$3,$4,'club')",[c,members[0],name,JSON.stringify(exercises)]);
+  const {id:plan}=await first("insert into plans(club,author,title) values($1,$2,'Foundry Strength Block') returning id",[c,members[0]]);
+  const {id:version}=await first(`insert into plan_versions(club,plan,version,starts_on,weeks,weekdays,lighter_weeks,exercises)
+    values($1,$2,1,$3,8,$4,'{4,8}',$5) returning id`,[c,plan,t.toISODate(),[...new Set([t.weekday,2,4,6])],JSON.stringify(planRows)]);
+  const grams=453.59237;
+  for(let i=0;i<4;i++){
+    const u=members[i], load=[205,170,235,155][i], max=[275,225,315,225][i];
+    await q("insert into enrollments(club,athlete,plan_version) values($1,$2,$3)",[c,u,version]);
+    const occurrence=async(date,title,exercises,status="scheduled")=> first(`insert into occurrences(club,athlete,plan_version,title,due,original_due,prescription,status)
+      values($1,$2,$3,$4,$5,$5,$6,$7) returning id`,[c,u,version,title,date.toISODate(),JSON.stringify({units:"imperial",exercises}),status]);
+    for(const [offset,title,exercises] of [
+      [i===0?0:i-1,"Upper Body Strength",[{...bench,load,source:"Estimated max · 3 days old"},...planRows.slice(1)]],
+      [i+2,"Easy Aerobic Run",templates[3][1]],[i+4,"Lower Body Strength",templates[1][1]]
+    ])await occurrence(t.plus({days:offset}),title,exercises);
+    if(i===0)await occurrence(t.minus({days:5}),"Recovery Run",templates[3][1]);
+    for(let week=0;week<16;week++){
+      const stamp=t.minus({days:week===0?1:week*7+i}).startOf("hour");
+      const shares=week%5===4?"private":"club";
+      const running=(i+week)%4===1;
+      const title=running?"Easy Aerobic Run":(week+i)%3===0?"Upper Body Strength":"Foundry Strength Session";
+      const logged=Math.max(65,Math.round((max/(1+5/30)-week*2.25)/5)*5);
+      const rows=running?Array.from({length:1},()=>({exercise:"Run",kind:"cardio",type:"work",done:true,load:0,reps:0,distance:3+i*.3,seconds:1530+i*60,rest:0})):
+        Array.from({length:3},()=>({exercise:"Bench press",kind:"strength",type:"work",done:true,load:logged,reps:5,distance:0,seconds:0,rest:120}));
+      const draft={units:"imperial",rows:rows.map(row=>({...row,id:randomUUID()})),restEnd:null,pausedAt:null,pausedMs:0,note:shares==="private"?"Private demo entry":""};
+      const linked=week===0 ? await occurrence(stamp,title,running?templates[3][1]:[{...bench,load}]) : null;
+      const {id:w}=await first(`insert into workouts(club,athlete,title,performed_at,local_date,timezone,status,visibility,draft,started_at,finished_at,volume_g,distance_mm,occurrence)
+        values($1,$2,$3,$4,$5,'America/Los_Angeles','completed',$6,$7,$4,$4,$8,$9,$10) returning id`,[c,u,title,stamp.toJSDate(),stamp.toISODate(),shares,JSON.stringify(draft),running?0:logged*15*grams,
+          running?Math.round((3+i*.3)*1609344):0,linked?.id??null]);
+      if(!running)await q(`insert into observations(club,athlete,workout,metric,protocol,attempt,value,performed_at,visibility,source)
+        values($1,$2,$3,'bench-press','estimated-v1','best',$4,$5,$6,'workout')`,[c,u,w,logged*grams*(1+5/30),stamp.toJSDate(),shares]);
+      if(shares==="club") {
+        await q("insert into feed_events(workout,club,athlete,created_at) values($1,$2,$3,$4)",[w,c,u,stamp.toJSDate()]);
+        if(week===0&&i===1)await q("insert into reactions(club,workout,athlete,emoji) values($1,$2,$3,'👏')",[c,w,members[0]]);
+      }
+    }
+    await q(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source)
+      values($1,$2,'bench-press','estimated-v1','manual',$3,$4,'club','manual'),($1,$2,'mile','measured-outdoor-v1','manual',$5,$4,'club','manual'),
+      ($1,$2,'400m','measured-outdoor-v1','manual',90,$4,'club','manual')`,[c,u,max*grams,t.minus({days:3}).toJSDate(),[445,425,487,425][i]]);
+    await q(`insert into goals(club,athlete,title,metric,protocol,baseline,target,baseline_on,horizon,visibility) values($1,$2,$3,'mile','measured-outdoor-v1',465,390,$4,'season','club')`,
+      [c,u,"Run a 6:30 mile",t.minus({weeks:6}).toISODate()]);
+  }
+  console.log("Seeded Foundry Athletics (four members, 16 weeks each), Summit Athletics (outsider), and Empty Club.");
+}

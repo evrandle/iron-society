@@ -1,0 +1,123 @@
+import { NextRequest, NextResponse } from "next/server";
+import { DateTime } from "luxon";
+import { z } from "zod";
+import { demoAthletes, login, logout, sendCode, throttle, viewer } from "@/lib/server/auth";
+import { db, now, Problem } from "@/lib/server/db";
+import { importHistory } from "@/lib/server/imports";
+import { csvInput } from "@/lib/csv";
+import { acceptInvite, clubFor, clubInput, clubsFor, createClub, createInvite, eraseAccount, leaveClub, manageMember, membershipInput, previewInvite, profileInput, revokeInvite, updateProfile } from "@/lib/server/membership";
+import { copyOccurrence, favoriteTemplate, groupInput, joinPlan, moveInput, moveOccurrence, planInput, planMeetup, publishPlan, rsvp, saveTemplate, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
+import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
+import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput } from "@/lib/server/dashboard";
+import { date,uuid } from "@/lib/training";
+
+export const dynamic="force-dynamic";
+const cookie="iron_login";
+const email=z.email().max(254).transform(value=>value.toLowerCase());
+const inviteToken=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
+export async function GET(request:NextRequest) { return run(request); }
+export async function POST(request:NextRequest) { return run(request); }
+async function run(request:NextRequest) {
+  try {
+    const action=request.nextUrl.pathname.slice(5);
+    const session=request.cookies.get(cookie)?.value;
+    const query=request.nextUrl.searchParams;
+    const post=request.method==="POST";
+    if(post) {
+      const origin=request.headers.get("origin");
+      if(origin && new URL(origin).host!==(request.headers.get("host")??request.nextUrl.host)) throw new Problem(403,"Invalid request origin.");
+      if(!request.headers.get("content-type")?.startsWith("application/json")) throw new Problem(415,"JSON is required.");
+    }
+    const body=post ? await request.json().catch(()=>{throw new Problem(400,"Invalid JSON.");}) : null;
+    if(!post && action==="invite") return reply(await previewInvite(inviteToken.parse(query.get("token"))));
+    if(post && ["request-code","verify","demo-login"].includes(action)) {
+      const address=email.parse(body?.email);
+      await throttle(`auth:${request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim()??"local"}`,80,900000);
+      if(action==="request-code") { await sendCode(address); return reply({sent:true}); }
+      const key=await login(address,action==="verify"?z.string().regex(/^\d{6}$/).parse(body.code):null);
+      const response=reply({signedIn:true});
+      response.cookies.set(cookie,key,{httpOnly:true,sameSite:"lax",secure:request.nextUrl.protocol==="https:",path:"/",maxAge:30*86400});
+      return response;
+    }
+    if(post && action==="logout") {
+      await logout(session);
+      const response=reply({signedOut:true});
+      response.cookies.delete(cookie);
+      return response;
+    }
+    const actor=await viewer(session);
+    if(!post && action==="bootstrap") {
+      const {id,name,initials,units,timezone,days,sharing,onboarded,email}=actor??{};
+      return reply({demo:process.env.IRON_DEMO==="1",demoAthletes:process.env.IRON_DEMO==="1"?demoAthletes:[],
+        sandbox:process.env.IRON_EMAIL_MODE==="sandbox",actor:actor?{id,name,initials,units,timezone,days,sharing,onboarded,email}:null,
+        clubs:actor?await clubsFor(actor.id):[]});
+    }
+    if(!actor) throw new Problem(401,"Sign in to continue.");
+    if(post && action==="accept-invite") return reply(await acceptInvite(actor.id,actor.email,inviteToken.parse(body.token)));
+    if(post && action==="create-club") return reply(await createClub(actor.id,clubInput.parse(body)));
+    if(post && action==="profile") { await updateProfile(actor.id,profileInput.parse(body)); return reply({saved:true}); }
+    if(post && action==="delete-account") {
+      z.literal("DELETE").parse(body.confirmation);
+      if(process.env.IRON_DEMO==="1" && demoAthletes.some(athlete=>athlete.email===actor.email))
+        throw new Problem(403,"Shared demo accounts cannot be deleted.");
+      await eraseAccount(actor.id,actor.email);
+      const response=reply({deleted:true});response.cookies.delete(cookie);return response;
+    }
+    if(!post && action==="workout-club") return reply(await clubFor(actor.id,await workoutClub(actor.id,uuid.parse(query.get("id")))));
+    const c=await clubFor(actor.id,uuid.parse(query.get("club")??body?.club));
+    if(!post) {
+      if(action==="dashboard") {
+        const today=todayFor(c);
+        const start=date.parse(query.get("start")??DateTime.fromISO(today).startOf("week").toISODate());
+        const end=date.parse(query.get("end")??DateTime.fromISO(start).plus({days:27}).toISODate());
+        if(end<start || DateTime.fromISO(end).diff(DateTime.fromISO(start),"days").days>62) throw new Problem(400,"Invalid calendar range.");
+        return reply({...await dashboard(c,start,end),today});
+      }
+      if(action==="feed") return reply(await feed(c,query.get("cursor")));
+      if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
+      if(action==="export") {
+        const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>
+          db.query(`select * from ${table} where athlete=$1 and club=$2`,[actor.id,c.id])));
+        return reply({exportedAt:now(),workouts:workouts.rows,observations:observations.rows,goals:goals.rows});
+      }
+    } else {
+      switch(action) {
+        case "invite": return reply(await createInvite(c,z.object({recipient:email.optional()}).parse(body).recipient));
+        case "revoke-invite": await revokeInvite(c,uuid.parse(body.id)); break;
+        case "member": await manageMember(c,membershipInput.parse(body)); break;
+        case "template": return reply(await saveTemplate(c,templateInput.parse(body),actor.units));
+        case "favorite": return reply(await favoriteTemplate(c,uuid.parse(body.id),z.boolean().parse(body.on)));
+        case "publish": return reply(await publishPlan(c,planInput.parse(body),actor.units));
+        case "join-plan": return reply(await joinPlan(c,uuid.parse(body.id),actor.units,z.record(z.string().max(100),z.number().min(0).max(2000)).parse(body.overrides??{}),z.boolean().parse(body.replaceFuture??false)));
+        case "vote-plan": await votePlan(c,uuid.parse(body.id),z.boolean().parse(body.support)); break;
+        case "meetup": return reply(await planMeetup(c,groupInput.parse(body)));
+        case "rsvp": await rsvp(c,uuid.parse(body.id),z.boolean().parse(body.attending)); break;
+        case "move": return reply(await moveOccurrence(c,moveInput.parse(body)));
+        case "skip": await skipOccurrence(c,uuid.parse(body.id)); break;
+        case "copy-occurrence": return reply(await copyOccurrence(c,uuid.parse(body.id),date.parse(body.due),z.boolean().parse(body.allowOverlap??false)));
+        case "start": return reply(await startWorkout(c,startInput.parse(body)));
+        case "draft": return reply(await saveDraft(c,draftInput.parse(body)));
+        case "finish": return reply(await saveFinished(c,finishInput.parse(body)));
+        case "edit": return reply(await saveFinished(c,editInput.parse(body),true));
+        case "discard": await discardWorkout(c,uuid.parse(body.id)); break;
+        case "csv-preview": return reply(await importHistory(c,csvInput.parse(body),false));
+        case "csv-import": return reply(await importHistory(c,csvInput.parse(body),true));
+        case "react": await react(c,uuid.parse(body.id),z.boolean().parse(body.on)); break;
+        case "comment": await comment(c,uuid.parse(body.id),z.string().trim().min(1).max(1000).parse(body.body)); break;
+        case "remove-comment": await removeComment(c,uuid.parse(body.id)); break;
+        case "test": return reply(await recordTest(c,testInput.parse(body)));
+        case "goal": return reply(await storeGoal(c,goalInput.parse(body)));
+        case "leave": await leaveClub(c); break;
+        default: throw new Problem(404,"Action not found.");
+      }
+      return reply({saved:true});
+    }
+    throw new Problem(404,"Action not found.");
+  } catch(error) {
+    if(error instanceof Problem) return reply({error:error.message,details:error.details},error.status);
+    if(error instanceof z.ZodError) return reply({error:error.issues.map(issue=>[issue.path.join("."),issue.message].filter(Boolean).join(": ")).join("; ")},400);
+    console.error("[iron] request failed",error instanceof Error?error.message:"unknown error");
+    return reply({error:"We couldn't complete this request. Try again."},500);
+  }
+}

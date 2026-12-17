@@ -1,0 +1,30 @@
+import { estMax, toGrams, toMillimeters } from "./domain";
+import { slug, type Draft } from "./training";
+
+export function summarize(input:Draft) {
+  let volume=0;
+  let distance=0;
+  let moving=0;
+  const observations=new Map<string,{metric:string;protocol:string;attempt:string;value:number}>();
+  for(const row of input.rows.filter((set)=>set.done&&set.type!=="warmup")) {
+    if(row.kind==="cardio") {
+      if(row.seconds>0) { distance+=toMillimeters(row.distance,input.units); moving+=row.seconds; }
+      continue;
+    }
+    if(row.reps<1) continue;
+    const metric=slug(row.exercise);
+    const load=toGrams(row.load,input.units);
+    volume+=load*row.reps;
+    const max=estMax(load,row.reps);
+    for(const [protocol,value] of [["estimated-v1",max],["tested-v1",row.type==="tested"&&row.reps===1?load:null]] as const) {
+      if(!value) continue;
+      const key=`${metric}:${protocol}`;
+      if((observations.get(key)?.value??0)<value) observations.set(key,{metric,protocol,attempt:"best",value});
+    }
+    if(load===0 && ["strict-pull-up","push-up"].includes(metric)) {
+      const key=`${metric}:strict-v1`;
+      if((observations.get(key)?.value??0)<row.reps) observations.set(key,{metric,protocol:"strict-v1",attempt:"best",value:row.reps});
+    }
+  }
+  return {volume,distance,moving,observations:[...observations.values()]};
+}

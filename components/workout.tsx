@@ -1,0 +1,180 @@
+"use client";
+import { useCallback,useEffect,useRef,useState } from "react";
+import { api,APIError,local,navigate,prepareOffline,wallClock } from "@/lib/client";
+import { formatTime,fromGrams,fromMillimeters,toGrams } from "@/lib/domain";
+import { blankRow,type Draft,type SetRow } from "@/lib/training";
+import type { Club,Dashboard,FullWorkout,Profile } from "@/lib/view";
+import { summarize } from "@/lib/workout-math";
+import { platesFor } from "@/lib/plates";
+import { dayLabel,Empty,formatNumber,Header,Icon,Link,NumberField,State } from "./common";
+
+export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;pending?:{operation:string;visibility:Profile["sharing"]}};
+type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refresh:()=>Promise<void>;today:string;initial?:LocalWorkout};
+
+export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Props){
+  const [model,setModel]=useState<LocalWorkout|null>(initial??null),[error,setError]=useState(""),[denied,setDenied]=useState(false);
+  const [busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[finishing,setFinishing]=useState(false),[conflict,setConflict]=useState<FullWorkout|null>(null);
+  const [offline,setOffline]=useState(false),[offlineReady,setOfflineReady]=useState(false),[clock,setClock]=useState(0),[title,setTitle]=useState(""),[date,setDate]=useState("");
+  const [visibility,setVisibility]=useState<Profile["sharing"]>(profile.sharing),[expanded,setExpanded]=useState("");
+  const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false);
+  const track=useCallback((next:LocalWorkout|null)=>{current.current=next;setModel(next);},[]);
+  const persist=useCallback(async(next:LocalWorkout)=>{
+    track(next);try{await local("put",id,next);}catch{setError("Local draft storage is unavailable. Keep this tab open and reconnect before finishing.");}
+  },[id,track]);
+  const load=useCallback(async()=>{
+    setError("");setDenied(false);
+    const stored=await local<LocalWorkout>("get",id).catch(()=>undefined);
+    try {
+      const workout=await api<FullWorkout>("workout",club.id,undefined,{id});
+      setTitle(workout.title);setDate(workout.local_date);setVisibility(workout.status==="active"?profile.sharing:workout.visibility);
+      const ownStored=stored?.profile.id===profile.id&&stored.club.id===club.id?stored:null;
+      if(workout.status==="active"&&ownStored?.dirty) {
+        track(ownStored);
+        if(workout.version!==ownStored.workout.version) setConflict(workout);
+      } else if(workout.status==="active") await persist({club,profile,workout,draft:workout.draft,dirty:false});
+      else {
+        await local("delete",id).catch(()=>undefined);
+        track({club,profile,workout,draft:workout.draft,dirty:false});
+      }
+    } catch(e) {
+      if(!navigator.onLine&&stored&&stored.profile.id===profile.id&&stored.club.id===club.id) {
+        track(stored);setTitle(stored.workout.title);setDate(stored.workout.local_date);setVisibility(stored.pending?.visibility??profile.sharing);
+      } else {
+        if(e instanceof APIError && [401,403,404].includes(e.status)) {setDenied(true);track(null);await local("delete",id).catch(()=>undefined);}
+        setError((e as Error).message);
+      }
+    }
+  },[id,club,profile,track,persist]);
+  useEffect(()=>{
+    function network(){setOffline(!navigator.onLine);}
+    queueMicrotask(()=>{network();if(!initial) void load();});
+    window.addEventListener("online",network);window.addEventListener("offline",network);
+    const interval=setInterval(()=>setClock(Date.now()),500);
+    return()=>{window.removeEventListener("online",network);window.removeEventListener("offline",network);clearInterval(interval);};
+  },[initial,load]);
+  const active=model?.workout.status==="active";
+  useEffect(()=>{if(active&&navigator.onLine) void prepareOffline().then(setOfflineReady);},[active]);
+
+  const complete=useCallback(async () => {
+    const pending=current.current;
+    if(!pending?.pending||saving.current||!navigator.onLine)return;
+    setBusy(true);setError("");saving.current=true;
+    try {
+      const result=await api<{version:number;milestones:string[]}>("finish",club.id,{id,version:pending.workout.version,draft:pending.draft,...pending.pending});
+      const summary=summarize(pending.draft), finished={...pending.workout,status:"completed" as const,version:result.version,
+        visibility:pending.pending.visibility,volume_g:String(summary.volume),distance_mm:String(summary.distance),finished_at:new Date().toISOString(),milestones:result.milestones};
+      track({...pending,workout:finished,dirty:false,pending:undefined});setFinishing(false);
+      await local("delete",id).catch(()=>undefined);void refresh().catch(()=>undefined);
+    } catch(e) {
+      if(e instanceof APIError&&e.status===409) {
+        setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
+      } else if(e instanceof APIError && e.status===400) await persist({...pending,pending:undefined});
+      setError((e as Error).message);
+    } finally {saving.current=false;setBusy(false);}
+  },[club.id,id,persist,refresh,track]);
+  useEffect(()=>{
+    if(offline||!model?.dirty||conflict||!active) return;
+    if(model.pending) { queueMicrotask(()=>void complete());return; }
+    const timer=setTimeout(async()=>{
+      const snapshot=current.current;
+      if(!snapshot?.dirty||snapshot.pending||saving.current||!navigator.onLine) return;
+      saving.current=true;
+      try {
+        const {version}=await api<{version:number}>("draft",club.id,{id,version:snapshot.workout.version,draft:snapshot.draft});
+        const next=current.current;
+        if(next) await persist({...next,dirty:next.draft!==snapshot.draft||!!next.pending,workout:{...next.workout,version}});
+      } catch(e) {
+        if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
+        if(navigator.onLine) setError((e as Error).message);
+      } finally {saving.current=false;}
+    },650);
+    return()=>clearTimeout(timer);
+  },[active,club.id,complete,conflict,id,model,offline,persist]);
+  if(!model) return <State title={denied?"Workout unavailable":error?"Could not load the workout":"Opening your workout…"}>{error&&<p>{error}</p>}{error&&<button className="button" onClick={()=>void load()}>Try again</button>}<Link href="/train" className="button">Back to Train</Link></State>;
+  const {workout,draft:details,pending}=model;
+  const canEdit=(active||editing)&&!pending&&!conflict;
+  const unit=details.units==="metric"?"kg":"lb", unitD=details.units==="metric"?"km":"mi";
+  const summary=summarize(details);
+  const finished=details.rows.filter(row=>row.done).length;
+  const dateTime=clock||Date.parse(workout.started_at);
+  const remaining=details.restEnd?Math.max(0,Math.ceil((details.restEnd-dateTime)/1000)):0;
+  const elapsed=Math.max(0,Math.floor(((workout.finished_at?Date.parse(workout.finished_at):details.pausedAt??dateTime)-Date.parse(workout.started_at)-details.pausedMs)/1000));
+  function patch(update:Partial<Draft>){
+    const item=current.current;
+    if(!item)return;
+    const next={...item,draft:{...item.draft,...update},dirty:true};
+    if(active) void persist(next);else track(next);
+  }
+  function rowPatch(id:string,updated:Partial<SetRow>){patch({rows:current.current!.draft.rows.map(row=>row.id===id?{...row,...updated}:row)});}
+  function check(row:SetRow,stamp:number){
+    const state=current.current!.draft;
+    patch({rows:state.rows.map(item=>item.id===row.id?{...item,done:!item.done}:item),restEnd:!row.done&&row.rest&&row.kind==="strength"?stamp+row.rest*1000:state.restEnd});
+  }
+  function add(kind:SetRow["kind"]){const row=blankRow({name:kind==="strength"?"Bench press":"Run",kind,sets:1,reps:5,rest:90});patch({rows:[...current.current!.draft.rows,row]});setExpanded(row.id);}
+  async function finish(){
+    const snapshot=current.current;
+    if(!snapshot||summary.observations.length===0&&!details.rows.some(row=>row.done&&(row.kind==="cardio"?row.seconds>0:row.reps>0))){setError("Complete at least one set or cardio segment first.");return;}
+    if(editing) {
+      setBusy(true);setError("");
+      try{await api("edit",club.id,{id,version:workout.version,draft:details,operation:crypto.randomUUID(),visibility,date,title});setEditing(false);await load();void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+    } else if(!snapshot.pending){
+      await persist({...snapshot,dirty:true,pending:{operation:crypto.randomUUID(),visibility}});
+      if(navigator.onLine) await complete();
+    } else await complete();
+  }
+  return <div className="workout">
+    <Link href="/train" className="text-link back"><Icon name="left" size={16}/> Back to Train</Link>
+    <Header kicker={active?"WORKOUT IN PROGRESS":editing?"CORRECT A RESULT":"WORKOUT COMPLETE"} title={workout.title} description={dayLabel(workout.local_date,"cccc, LLLL d")} action={<span className={offline?"tag demo":"tag"}><i/>{offline?"OFFLINE":pending?"FINISH QUEUED":busy?"SYNCING":model.dirty&&active?"SAVED LOCALLY":active?"DRAFT SYNCED":workout.visibility==="club"?"CLUB-VISIBLE":"PRIVATE"}</span>}/>
+    {error&&<p role="alert" className="error">{error}</p>}
+    {conflict&&<section className="card card-pad"><h2>Draft conflict</h2><p>Another device saved version {conflict.version}. Your version is still stored on this device.</p><div className="actions"><button className="button" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});else{track({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});void local("delete",id);}}}>Use server version</button>{conflict.status==="active"&&<button className="button button-primary" onClick={()=>{setConflict(null);setError("");void persist({...model,workout:conflict,dirty:true});}}>Keep my draft</button>}</div></section>}
+    {pending&&!conflict&&<section className="card card-pad"><h2>Finish queued</h2><p>Your workout is saved on this device. Return online to finish automatically or retry manually.</p>{!offline&&<button className="button" onClick={()=>void complete()} disabled={busy}>Retry Finish</button>}</section>}
+    {active&&<div className="workout-strip"><div><Icon name="clock"/><span><small>ELAPSED TIME</small><strong>{formatTime(elapsed)}</strong></span></div><div><Icon name="check"/><span><small>SETS COMPLETE</small><strong>{finished} / {details.rows.length}</strong></span></div>
+     <div><Icon name="clock"/><span><small>REST TIMER</small><strong>{formatTime(remaining)}</strong></span></div></div>}
+    {active&&canEdit&&<div className="timer-actions"><button className="button" onClick={()=>{const stamp=wallClock();patch(details.pausedAt?{pausedAt:null,pausedMs:details.pausedMs+stamp-details.pausedAt}:{pausedAt:stamp});}}>{details.pausedAt?"Resume":"Pause"}</button>
+      <button className="button" onClick={()=>patch({restEnd:Math.max(details.restEnd??0,Date.now())+30000})}>+30s rest</button>{remaining>0&&<button className="button" onClick={()=>patch({restEnd:null})}>Skip rest</button>}</div>}
+    {!active&&!editing&&<section className="card card-pad"><div className="section-line"><h2>Session summary</h2><Icon name="check"/></div>
+      {!!workout.milestones?.length&&<p className="tag record"><Icon name="record" size={14}/> New personal record · {workout.milestones.join(", ").replaceAll("-"," ")}</p>}
+      <div className="summary-grid"><div><b>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</b><small>Work volume</small></div><div><b>{finished}</b><small>Completed sets / segments</small></div>{summary.moving>0&&<div><b>{formatTime(summary.moving)}</b><small>Moving time · {formatNumber(fromMillimeters(summary.distance,details.units),2)} {unitD}</small></div>}</div>
+      {summary.observations.map(item=><p key={`${item.metric}:${item.protocol}`}>{item.metric.replaceAll("-"," ")} · {item.protocol==="strict-v1"?item.value:`${formatNumber(fromGrams(item.value,details.units),1)} ${unit}`} {item.protocol==="estimated-v1"?"estimated max":item.protocol==="tested-v1"?"tested single":"strict reps"}</p>)}
+      <div className="actions"><button className="button" onClick={()=>setEditing(true)}>Edit workout</button><Link href="/calendar" className="button">Next scheduled session</Link></div></section>}
+    {editing&&<section className="card card-pad form-grid"><label>Workout title<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Workout date<input type="date" value={date} max={today} onChange={e=>setDate(e.target.value)}/></label></section>}
+    <section className="card card-pad sets"><div className="section-line"><div><span className="eyebrow">{active?"THE WORKING SETS":"SESSION LOG"}</span><h2>{details.rows[0]?.exercise||"Exercises"}</h2></div><span className="tag">{unit.toUpperCase()} / {unitD.toUpperCase()}</span></div>
+      {details.rows.length===0&&<Empty>Add a lift or cardio segment to start logging.</Empty>}
+      {details.rows.map((row,index)=>{const previous=latest[row.exercise];
+        return <div key={row.id} className={`set-row ${row.done?"set-done":""}`}>
+          {(index===0||row.exercise!==details.rows[index-1].exercise)&&<p className="set-exercise"><b>{row.exercise}</b> {previous&&<span>Last: {formatNumber(fromGrams(toGrams(previous.load,previous.units),details.units),1)} {unit} × {previous.reps}</span>}</p>}
+          <div className="set-line">
+            <button className="icon-button set-details" aria-label={`Details for set ${index+1}`} onClick={()=>setExpanded(expanded===row.id?"":row.id)}>{index+1}</button>
+            {canEdit?<>{row.kind==="strength"?<><NumberField label={`Load (${unit})`} value={row.load} step={0.01} onChange={load=>rowPatch(row.id,{load})}/><NumberField label="Reps" value={row.reps} onChange={reps=>rowPatch(row.id,{reps})}/></>:
+            <><NumberField label={`Distance (${unitD})`} value={row.distance} step={0.001} onChange={distance=>rowPatch(row.id,{distance})}/><NumberField label="Time (sec)" value={row.seconds} onChange={seconds=>rowPatch(row.id,{seconds})}/></>}
+            <button className="icon-button complete" aria-label={row.done?`Uncheck set ${index+1}`:`Complete set ${index+1}`} aria-pressed={row.done} disabled={Boolean(details.pausedAt)} onClick={()=>check(row,Date.now())}><Icon name="check"/></button></>:<><span>{row.kind==="strength"?`${row.load} ${unit}`:`${row.distance} ${unitD}`}</span><span>{row.kind==="strength"?`${row.reps} reps`:formatTime(row.seconds)}</span><span>{row.done?<Icon name="check"/>:"—"}</span></>}
+          </div>
+          {expanded===row.id&&<div className="set-expanded">{canEdit?<><div className="form-grid"><label>Exercise<input value={row.exercise} onChange={e=>rowPatch(row.id,{exercise:e.target.value})}/></label><label>Set type<select value={row.type} onChange={e=>rowPatch(row.id,{type:e.target.value as SetRow["type"]})}><option value="work">Work set</option><option value="warmup">Warm-up</option>{row.kind==="strength"&&<option value="tested">Explicit tested single</option>}</select></label>
+          {row.kind==="strength"?<><NumberField label="RPE (optional)" value={row.effort??NaN} onChange={effort=>rowPatch(row.id,{effort:Number.isNaN(effort)?undefined:effort})} step={0.5}/><NumberField label="Failed reps" value={row.failed??0} onChange={failed=>rowPatch(row.id,{failed})}/></>:<><label className="checkline"><input type="checkbox" checked={row.indoor??false} onChange={e=>rowPatch(row.id,{indoor:e.target.checked})}/>Indoor</label><NumberField label="Average heart rate (private)" value={row.averageHR??NaN} min={20} onChange={averageHR=>rowPatch(row.id,{averageHR:Number.isNaN(averageHR)?undefined:averageHR})}/>
+            <NumberField label="Elevation gain (m)" value={row.elevation??NaN} onChange={elevation=>rowPatch(row.id,{elevation:Number.isNaN(elevation)?undefined:elevation})}/></>}</div>
+          {row.kind==="strength"&&<PlateCalculator load={row.load} unit={unit}/>}
+          <div className="actions"><button className="button" onClick={()=>patch({rows:[...details.rows.slice(0,index+1),{...row,id:crypto.randomUUID(),done:false},...details.rows.slice(index+1)]})}>Duplicate set</button><button className="button danger" onClick={()=>patch({rows:details.rows.filter(item=>item.id!==row.id)})}>Remove set</button></div></>:<p>{row.type==="warmup"?"Warm-up":row.type==="tested"?"Tested single":"Work set"}</p>}</div>}
+        </div>;})}
+      {canEdit&&<div className="actions"><button className="button" onClick={()=>add("strength")}><Icon name="plus"/>Add lift</button><button className="button" onClick={()=>add("cardio")}><Icon name="plus"/>Add cardio</button></div>}
+      {canEdit&&<label className="notes">Private notes<textarea value={details.note} onChange={e=>patch({note:e.target.value})} maxLength={4000}/></label>}
+    </section>
+    {canEdit&&<section className="card card-pad workout-footer">
+      <div><strong>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</strong><small>Work volume · {finished} logged</small>{active&&offlineReady&&<small>Offline logging ready</small>}</div>
+      {editing||finishing?<div className="finish-controls"><label>Workout visibility<select value={visibility} onChange={e=>setVisibility(e.target.value as Profile["sharing"])}><option value="club">Share summary with club</option><option value="private">Only me</option></select></label>
+       <p className="meta">Shared: workout title, volume, distance and records. Notes and heart rate are always private.</p><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div>:
+       <button className="button button-primary" onClick={()=>setFinishing(true)}><Icon name="check"/>Finish workout</button>}
+      <button className="text-button danger" onClick={()=>{if(confirm(active?"Discard this workout and all its sets?":"Delete this workout and retract its shared records?"))void api("discard",club.id,{id}).then(async()=>{await local("delete",id);void refresh();navigate("/train");}).catch(e=>setError(e.message));}}>{active?"Discard workout":"Delete workout"}</button>
+    </section>}
+  </div>;
+}
+function PlateCalculator({load,unit}:{load:number;unit:string}){
+  const [bar,setBar]=useState(unit==="kg"?20:45);
+  const [inventory,setInventory]=useState(()=>(unit==="kg"?[25,20,15,10,5,2.5,1.25]:[45,35,25,10,5,2.5,1.25]).map(weight=>({weight,pairs:weight>=35?4:2})));
+  const {plates,achieved}=platesFor(load,bar,inventory);
+  return <details><summary>Plate calculator</summary><NumberField label={`Bar (${unit})`} value={bar} onChange={setBar} step={0.25}/>
+    <fieldset className="form-grid"><legend>Plate pairs available</legend>{inventory.map((plate,idx)=><NumberField key={plate.weight} label={`${plate.weight} ${unit} pairs`} value={plate.pairs}
+      onChange={pairs=>setInventory(inventory.map((row,i)=>i===idx?{...row,pairs:Number.isFinite(pairs)?Math.max(0,Math.min(20,Math.floor(pairs))):0}:row))}/>)}</fieldset>
+    <p>{plates.length?`Per side: ${plates.map(plate=>`${plate.pairs} × ${plate.weight} ${unit}`).join(", ")}`:"No plates per side"}</p>
+    <p className="meta">{Number.isFinite(achieved)?`${achieved} ${unit} total`:"Enter a bar weight"}{achieved!==load&&Number.isFinite(achieved)?" · exact load unavailable":""}</p>
+  </details>;
+}

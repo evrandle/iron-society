@@ -1,0 +1,38 @@
+name: Iron Society checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  training-loop:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: iron
+          POSTGRES_PASSWORD: iron_local
+          POSTGRES_DB: iron_society
+        ports: ["54328:5432"]
+        options: --health-cmd "pg_isready -U iron -d iron_society" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://iron:iron_local@127.0.0.1:54328/iron_society
+      IRON_DEMO: "1"
+      IRON_EMAIL_MODE: sandbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run db:migrate && npm run db:seed
+      - run: npm run lint && npm run typecheck && npm test
+      - run: npm run build
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-results
+          path: test-results/

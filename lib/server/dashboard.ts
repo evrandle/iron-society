@@ -1,0 +1,167 @@
+import { z } from "zod";
+import { DateTime } from "luxon";
+import { goalProgress, toGrams, weekBounds } from "../domain";
+import { date, metrics, sharing, standards, units, uuid } from "../training";
+import { db,now,Problem,transaction } from "./db";
+import type { ClubContext } from "./membership";
+
+const visibleObs=`from observations o join memberships m on m.club=o.club and m.athlete=o.athlete
+  join athletes a on a.id=o.athlete where o.club=$1 and m.status='active' and (o.athlete=$2 or o.visibility='club')`;
+const eligibleRank=`case when o.metric in ('mile','5k','10k','400m','2k-row') then -o.value else o.value end`;
+const previousResult=`b.club=o.club and b.athlete=o.athlete and b.metric=o.metric and b.protocol=o.protocol and b.visibility='club' and b.performed_at<o.performed_at`;
+const personalRecord=`exists(select 1 from observations b where ${previousResult})
+  and not exists(select 1 from observations b where ${previousResult}
+  and case when o.metric in ('mile','5k','10k','400m','2k-row') then b.value<=o.value else b.value>=o.value end)`;
+const feedCursor=z.object({at:z.iso.datetime(),id:uuid});
+export async function feed(c:ClubContext,cursor:string|null) {
+  let marker:null|z.infer<typeof feedCursor>=null;
+  if(cursor) {
+    try { marker=feedCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString())); }
+    catch { throw new Problem(400,"Invalid feed cursor."); }
+  }
+  const {rows}=await db.query(`select f.workout id,w.title,w.athlete,w.performed_at,w.volume_g,w.distance_mm,
+    a.name,a.initials,f.created_at,
+    (select count(*)::int from reactions r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.workout=w.id and r.emoji='👏') as reactions,
+    exists(select 1 from reactions r where r.workout=w.id and r.athlete=$2 and r.emoji='👏') as reacted,
+    (select coalesce(jsonb_agg(x order by x.created_at),'[]') from (select co.id,co.body,ca.name,co.athlete,co.created_at from comments co
+       join memberships cm on cm.club=co.club and cm.athlete=co.athlete and cm.status='active'
+       join athletes ca on ca.id=co.athlete where co.workout=w.id order by co.created_at desc limit 15) x) as comments,
+    (select coalesce(jsonb_agg(distinct o.metric),'[]') from observations o where o.workout=w.id and o.visibility='club' and ${personalRecord}) as prs
+    from feed_events f join workouts w on w.id=f.workout join athletes a on a.id=w.athlete
+    join memberships m on m.club=f.club and m.athlete=f.athlete and m.status='active'
+    where f.club=$1 and w.visibility='club' and w.status='completed' and ($3::timestamptz is null or (f.created_at,f.workout)<($3,$4::uuid))
+    order by f.created_at desc,f.workout desc limit 13`,[c.id,c.athlete,marker?.at??null,marker?.id??null]);
+  const last=rows[11];
+  return {items:rows.slice(0,12),next:rows.length>12?Buffer.from(JSON.stringify({at:last.created_at,id:last.id})).toString("base64url"):null};
+}
+export async function react(c:ClubContext,workout:string,on:boolean) {
+  if(!on) {
+    await db.query("delete from reactions where club=$1 and workout=$2 and athlete=$3 and emoji='👏'",[c.id,workout,c.athlete]);
+  } else {
+    const {rowCount}=await db.query(`insert into reactions(club,workout,athlete,emoji)
+      select f.club,f.workout,$3,'👏' from feed_events f join memberships m on m.club=f.club and m.athlete=f.athlete and m.status='active'
+      join workouts w on w.id=f.workout where f.club=$1 and f.workout=$2 and w.visibility='club' and w.status='completed' on conflict do nothing`,[c.id,workout,c.athlete]);
+    if(!rowCount && !(await db.query("select 1 from reactions where club=$1 and workout=$2 and athlete=$3",[c.id,workout,c.athlete])).rowCount) throw new Problem(404,"Workout is no longer shared.");
+  }
+}
+export async function comment(c:ClubContext,workout:string,body:string) {
+  const {rowCount}=await db.query(`insert into comments(club,workout,athlete,body)
+    select f.club,f.workout,$3,$4 from feed_events f join memberships m on m.club=f.club and m.athlete=f.athlete and m.status='active'
+    join workouts w on w.id=f.workout where f.club=$1 and f.workout=$2 and w.visibility='club' and w.status='completed'`,[c.id,workout,c.athlete,body]);
+  if(!rowCount) throw new Problem(404,"Workout is no longer shared.");
+}
+export const testInput=z.object({metric:metrics,value:z.number().positive().max(1000000),units,date,visibility:sharing,
+  mode:z.enum(["standard","tested","indoor"]).default("standard")});
+function canonical(metric:keyof typeof standards,value:number,mode:string) {
+  return standards[metric].type==="load"?toGrams(value,mode):value;
+}
+export async function recordTest(c:ClubContext,input:z.infer<typeof testInput>) {
+  const metric=standards[input.metric];
+  const protocol=input.mode==="tested" && metric.type==="load"?"tested-v1":input.mode==="indoor" && metric.type==="time" && metric.protocol==="measured-outdoor-v1"?"measured-indoor-v1":metric.protocol;
+  const current=DateTime.fromJSDate(now(),{zone:c.timezone});
+  if(input.date>current.toISODate()!) throw new Problem(400,"Test date cannot be in the future.");
+  const when=input.date===current.toISODate()?current:DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12});
+  const {rows:[row]}=await db.query(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source)
+    values($1,$2,$3,$4,'manual',$5,$6,$7,'manual') returning id,value,protocol`,
+    [c.id,c.athlete,input.metric,protocol,canonical(input.metric,input.value,input.units),when.toJSDate(),input.visibility]);
+  return row;
+}
+export const goalInput=z.object({id:uuid.optional(),version:z.number().int().positive().optional(),
+  title:z.string().trim().min(1).max(100),metric:metrics,units,
+  baseline:z.number().positive().max(1000000),target:z.number().positive().max(1000000),baseline_on:date,
+  horizon:z.enum(["season","annual","lifetime"]),deadline:date.nullable(),visibility:sharing,archived:z.boolean().default(false)
+}).refine(item=>item.baseline!==item.target,{message:"Baseline and target must differ."});
+export async function storeGoal(c:ClubContext,input:z.infer<typeof goalInput>) {
+  return transaction(async(client)=>{
+    const args=[c.id,c.athlete,input.title,input.metric,standards[input.metric].protocol,canonical(input.metric,input.baseline,input.units),
+      canonical(input.metric,input.target,input.units),input.baseline_on,input.horizon,input.deadline,input.visibility,input.archived];
+    const {rows:[row]}=input.id ? await client.query(`update goals set title=$3,metric=$4,protocol=$5,baseline=$6,target=$7,baseline_on=$8,horizon=$9,
+      deadline=$10,visibility=$11,archived=$12,version=version+1 where id=$13 and version=$14 and club=$1 and athlete=$2 returning *`,[...args,input.id,input.version]) :
+      await client.query(`insert into goals(club,athlete,title,metric,protocol,baseline,target,baseline_on,horizon,deadline,visibility,archived)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,args);
+    if(!row) throw new Problem(409,"The goal has changed or is not editable.");
+    await client.query("insert into goal_versions(goal,version,snapshot) values($1,$2,$3)",[row.id,row.version,JSON.stringify(row)]);
+    return row;
+  });
+}
+export async function dashboard(c:ClubContext,start:string,end:string) {
+  const week=weekBounds(now().toISOString(),c.timezone);
+  const today=DateTime.fromJSDate(now(),{zone:c.timezone}).toISODate()!;
+  const [members,occurrences,running,own,plans,templates,obs,records,goals,weekly,activity,invites,lastSets,meetups]=await Promise.all([
+    db.query("select a.id,a.name,a.initials,m.role from memberships m join athletes a on a.id=m.athlete where m.club=$1 and m.status='active' order by a.name",[c.id]),
+    db.query(`select o.id,o.athlete,o.due::text,o.original_due::text,o.status,o.version,
+      case when o.athlete=$2 then o.title else 'Training' end title,
+      case when o.athlete=$2 then o.prescription else null end prescription,
+      case when o.athlete=$2 then (select w.id from workouts w where w.occurrence=o.id and w.status='completed') end completed,
+      (o.athlete=$2) mine from occurrences o join memberships m on m.club=o.club and m.athlete=o.athlete and m.status='active'
+      where o.club=$1 and o.status<>'superseded' and ((o.due between $3 and $4) or (o.athlete=$2 and o.due<$3 and o.status='scheduled'
+        and not exists(select 1 from workouts w where w.occurrence=o.id and w.status='completed')))
+      order by o.due,o.id limit 300`,[c.id,c.athlete,start,end]),
+    db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]),
+    db.query("select id,title,local_date::text,visibility,volume_g,distance_mm from workouts where club=$1 and athlete=$2 and status='completed' order by performed_at desc,id limit 32",[c.id,c.athlete]),
+    db.query(`select p.id plan,coalesce(v.session_title,p.title) title,p.author,v.id,v.version,v.starts_on::text,v.weeks,v.weekdays,v.lighter_weeks,v.exercises,v.input_units,
+      exists(select 1 from enrollments e where e.athlete=$2 and e.plan_version=v.id) joined,
+      (select count(*)::int from plan_votes pv join memberships pm on pm.club=pv.club and pm.athlete=pv.athlete and pm.status='active' where pv.plan_version=v.id and pv.support) votes_for,
+      (select count(*)::int from plan_votes pv join memberships pm on pm.club=pv.club and pm.athlete=pv.athlete and pm.status='active' where pv.plan_version=v.id and not pv.support) votes_against,
+      (select support from plan_votes pv where pv.plan_version=v.id and pv.athlete=$2) my_vote
+      from plans p join memberships m on m.club=p.club and m.athlete=p.author and m.status='active'
+      join plan_versions v on v.plan=p.id where p.club=$1 order by v.created_at desc,v.version desc limit 50`,[c.id,c.athlete]),
+    db.query(`select t.*, f.template is not null favorite from templates t join memberships m on m.club=t.club and m.athlete=t.athlete and m.status='active'
+      left join favorites f on f.template=t.id and f.athlete=$2 where t.club=$1 and (t.athlete=$2 or t.visibility='club') order by favorite desc,t.name limit 60`,[c.id,c.athlete]),
+    db.query(`select o.id,o.athlete,a.name,o.metric,o.protocol,o.value,o.visibility,o.performed_at,
+      case when o.athlete=$2 then o.workout end workout ${visibleObs} order by o.performed_at desc limit 1200`,[c.id,c.athlete]),
+    db.query(`select * from (select o.athlete,a.name,o.metric,o.protocol,o.value,o.performed_at,
+      rank() over(partition by o.metric,o.protocol order by ${eligibleRank} desc) rank
+      ${visibleObs} and o.visibility='club') ranked where rank=1 order by metric,protocol,performed_at desc limit 100`,[c.id,c.athlete]),
+    db.query(`select g.id,g.athlete,g.title,g.metric,g.protocol,g.baseline,g.target,g.baseline_on::text,g.horizon,g.deadline::text,g.visibility,g.version,g.archived,
+       (select o.value from observations o where o.club=g.club and o.athlete=g.athlete and o.metric=g.metric and o.protocol=g.protocol
+       and o.performed_at>=g.baseline_on::timestamp at time zone $3 and (g.athlete=$2 or o.visibility='club')
+       order by ${eligibleRank} desc limit 1) current
+       from goals g join memberships m on m.club=g.club and m.athlete=g.athlete and m.status='active'
+       where g.club=$1 and (g.athlete=$2 or (g.visibility='club' and not g.archived)) order by g.created_at desc limit 100`,[c.id,c.athlete,c.timezone]),
+    db.query(`with shared_week as (
+        select * from workouts where club=$1 and status='completed' and visibility='club' and performed_at >= $2 and performed_at < $3
+      ), workload as (
+        select w.athlete,count(*)::int workouts,sum(w.volume_g) volume,sum(coalesce(run.distance,0)) distance
+        from shared_week w left join lateral (
+          select sum(round((s->>'distance')::numeric * case w.draft->>'units' when 'metric' then 1000000 else 1609344 end)) distance
+          from jsonb_array_elements(w.draft->'rows') s where s->>'kind'='cardio' and s->>'done'='true' and s->>'type'<>'warmup'
+            and lower(s->>'exercise') ~ '(^|[^a-z])(run|running|jog|treadmill)([^a-z]|$)' and (s->>'seconds')::numeric>0
+        ) run on true group by w.athlete
+      ), commitments as (
+        select o.athlete,count(*)::int planned,count(w.id)::int linked
+        from occurrences o left join shared_week w on w.occurrence=o.id
+        where o.club=$1 and o.status<>'superseded' and o.original_due between $4 and $5 group by o.athlete
+      ), milestones as (
+        select o.athlete,count(*)::int prs from observations o where o.club=$1 and o.visibility='club'
+          and o.performed_at >= $2 and o.performed_at < $3 and ${personalRecord} group by o.athlete
+      )
+      select a.name,coalesce(w.workouts,0) workouts,coalesce(w.volume,0) volume,coalesce(w.distance,0) distance,
+        coalesce(c.planned,0) planned,coalesce(c.linked,0) linked,coalesce(p.prs,0) prs
+      from memberships m join athletes a on a.id=m.athlete left join workload w on w.athlete=a.id
+        left join commitments c on c.athlete=a.id left join milestones p on p.athlete=a.id
+      where m.club=$1 and m.status='active' order by a.name`,[c.id,week.start,week.end,week.date,today]),
+    feed(c,null),
+    c.role==="member"?Promise.resolve({rows:[]}):db.query("select id,recipient,expires_at,revoked_at,accepted_by from invites where club=$1 order by created_at desc limit 15",[c.id]),
+    db.query("select draft from workouts where club=$1 and athlete=$2 and status='completed' order by performed_at desc limit 20",[c.id,c.athlete]),
+    db.query(`select g.id,g.title,g.due::text,a.name host,
+      (select count(*)::int from group_rsvps r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.group_workout=g.id and r.attending) attending,
+      (select attending from group_rsvps r where r.group_workout=g.id and r.athlete=$2) my_rsvp
+      from group_workouts g join athletes a on a.id=g.host join memberships m on m.club=g.club and m.athlete=g.host and m.status='active'
+      where g.club=$1 and g.due between $3 and $4 order by g.due,g.id limit 50`,[c.id,c.athlete,start,end])
+  ]);
+  const latest:Record<string,{load:number;reps:number;units:string}>={};
+  for(const {draft} of lastSets.rows) for(const set of draft.rows) {
+    if(set.done && set.kind==="strength" && set.type!=="warmup" && !latest[set.exercise]) latest[set.exercise]={load:set.load,reps:set.reps,units:draft.units};
+  }
+  return {members:members.rows,occurrences:occurrences.rows,running:running.rows[0]??null,history:own.rows,
+    plans:plans.rows,templates:templates.rows,observations:obs.rows,records:records.rows.filter((item,index,rows)=>rows.findIndex(candidate=>candidate.athlete===item.athlete&&candidate.metric===item.metric&&candidate.protocol===item.protocol)===index),
+    goals:goals.rows.map(g=>({...g,progress:g.current===null?0:goalProgress(Number(g.baseline),Number(g.current),Number(g.target))})),
+    totals:weekly.rows.reduce((sum,row)=>({workouts:sum.workouts+row.workouts,volume:sum.volume+Number(row.volume),distance:sum.distance+Number(row.distance),
+      planned:sum.planned+row.planned,linked:sum.linked+row.linked,prs:sum.prs+row.prs}),{workouts:0,volume:0,distance:0,planned:0,linked:0,prs:0}),
+    weekly:weekly.rows,activity,invites:invites.rows,latest,meetups:meetups.rows};
+}
+export async function removeComment(c:ClubContext,id:string) {
+  const {rowCount}=await db.query("delete from comments where club=$1 and id=$2 and (athlete=$3 or $4 <> 'member')",[c.id,id,c.athlete,c.role]);
+  if(!rowCount) throw new Problem(404,"Comment not found or not editable.");
+}

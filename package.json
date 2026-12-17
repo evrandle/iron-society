@@ -1,0 +1,38 @@
+{
+  "name": "iron-society",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "next dev --hostname 0.0.0.0",
+    "build": "next build",
+    "start": "next start --hostname 0.0.0.0",
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/db.mjs migrate",
+    "db:reset": "node --env-file-if-exists=.env.local scripts/db.mjs reset",
+    "db:seed": "node --env-file-if-exists=.env.local scripts/db.mjs seed",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "pg": "^8.16.0",
+    "zod": "^4.0.0",
+    "luxon": "^3.7.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/luxon": "^3.7.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "16.5.3",
+    "typescript": "^5.9.0",
+    "vitest": "3.2.6"
+  }
+}

@@ -1,0 +1,50 @@
+import { describe,expect,it } from "vitest";
+import { competitionRanks,estMax,fromGrams,fromMillimeters,goalProgress,intervalSeconds,roundLoad,toGrams,toMillimeters,weekBounds } from "../lib/domain";
+import { type SetRow } from "../lib/training";
+import { summarize } from "../lib/workout-math";
+import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
+import { platesFor } from "../lib/plates";
+
+const row: SetRow={id:"fixture",exercise:"Bench press",kind:"strength",type:"work",done:true,load:225,reps:5,rest:120,distance:0,seconds:0};
+describe("training calculation contract",()=>{
+  it("only counts successful work reps and separates estimated from tested maxes",()=>{
+    const results=summarize({units:"imperial",rows:[row,row,row,{...row,type:"warmup"},{...row,reps:0},{...row,done:false}],restEnd:null,pausedAt:null,pausedMs:0,note:""});
+    expect(fromGrams(results.volume,"imperial")).toBeCloseTo(3375);
+    expect(results.observations).toHaveLength(1);
+    expect(results.observations[0].protocol).toBe("estimated-v1");
+    expect(fromGrams(results.observations[0].value,"imperial")).toBeCloseTo(262.5);
+    expect(estMax(225,0)).toBeNull();
+    expect(estMax(225,11)).toBeNull();
+  });
+  it("rounds scaled prescriptions to practical increments",()=>{
+    expect([275,225,315].map(n=>roundLoad(n,.75))).toEqual([205,170,235]);
+    expect(roundLoad(230,.75)).toBe(175);
+    expect(intervalSeconds(420,1609.344,400,1)).toBeCloseTo(104.39);
+  });
+  it("round trips imperial through metric without early rounding",()=>{
+    expect(fromGrams(toGrams(fromGrams(toGrams(225,"imperial"),"metric"),"metric"),"imperial")).toBeCloseTo(225,9);
+    expect(fromMillimeters(toMillimeters(fromMillimeters(toMillimeters(1,"imperial"),"metric"),"metric"),"imperial")).toBe(1);
+  });
+  it("uses an exclusive local week across DST",()=>{
+    expect(weekBounds("2026-03-08T09:00:00Z","America/Los_Angeles")).toEqual({date:"2026-03-02",start:"2026-03-02T08:00:00.000Z",end:"2026-03-09T07:00:00.000Z"});
+  });
+  it("checks lower-is-better goal progress and ties",()=>{
+    expect(goalProgress(465,425,390)).toBeCloseTo(.533333);
+    expect(goalProgress(null,425,390)).toBeNull();
+    expect(goalProgress(465,500,390)).toBe(0);
+    expect(competitionRanks([300,300,250])).toEqual([1,1,3]);
+  });
+});
+describe("training utilities",()=>{
+  it("maps quoted CSV columns and retains work and warm-up rows",()=>{
+    const csv='exercise,title,date,kind,reps,load,type,units\nBench press,"Monday, upper",2025-01-03,strength,5,135,warmup,lb\nBench press,"Monday, upper",2025-01-03,strength,5,225,work,lb\nRun,Thursday,2025-01-05,cardio,,,,kg';
+    const result=parseWorkouts({csv,mapping:autoMapping(parseCSV(csv)[0])},"2025-01-06");
+    expect(result.workouts.map(row=>row.title)).toEqual(["Monday, upper"]);
+    expect(result.workouts[0].draft.rows.map(row=>row.type)).toEqual(["warmup","work"]);
+    expect(result.errors).toEqual([{line:4,error:"Use lb/kg for strength or mi/km for cardio."}]);
+  });
+  it("chooses balanced plates within inventory without exceeding the target",()=>{
+    expect(platesFor(225,45,[{weight:45,pairs:2},{weight:25,pairs:2}])).toEqual({achieved:225,plates:[{weight:45,pairs:2}]});
+    expect(platesFor(224,45,[{weight:45,pairs:2},{weight:25,pairs:1}]).achieved).toBe(185);
+  });
+});
