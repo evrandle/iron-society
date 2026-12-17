@@ -87,8 +87,9 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   expect(sharing.observations.some(x=>x.athlete===b.actor!.id&&Math.abs(+x.value/453.59237-262.5)<.001)).toBe(true);
   expect(sharing.activity.items.filter(x=>x.id===started.id)).toHaveLength(1);
   expect(JSON.stringify(sharing)).not.toContain("PRIVATE NOTE");
-  const lift=async(load:number,visibility:string,version:number)=>await ok<{version:number}>(mutation(member,"edit",club,{id:started.id,version,operation:randomUUID(),title:"Shared 4×5",visibility,draft:{...performed,rows:performed.rows.map((s,i)=>({...s,load:i===3?135:load}))}}));
+  const lift=async(load:number,visibility:string,version:number)=>await ok<{version:number}>(mutation(member,"edit",club,{id:started.id,version,operation:randomUUID(),title:"Shared 4×5",date:fresh.local_date,visibility,draft:{...performed,rows:performed.rows.map((s,i)=>({...s,load:i===3?135:load}))}}));
   const strong=await lift(275,"club",saved.version);
+  expect((await workout(member,club,started.id)).performed_at).toBe(fresh.performed_at);
   const friend=await state(owner,club);
   expect(friend.records.find(x=>x.metric==="bench-press")?.athlete).toBe(b.actor!.id);
   expect(friend.activity.items.find(x=>x.id===started.id)?.prs).toContain("bench-press");
