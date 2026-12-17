@@ -21,6 +21,10 @@ describe("training calculation contract",()=>{
     expect(roundLoad(230,.75)).toBe(175);
     expect(intervalSeconds(420,1609.344,400,1)).toBeCloseTo(104.39);
   });
+  it("maps benchmark display names to the stored workout metrics",()=>{
+    const result=summarize({units:"imperial",rows:[{...row,exercise:"Strict overhead press"},{...row,exercise:"Strict pull-ups",load:0}],restEnd:null,pausedAt:null,pausedMs:0,note:""});
+    expect(result.observations.map(o=>[o.metric,o.protocol])).toEqual([["overhead-press","estimated-v1"],["strict-pull-up","strict-v1"]]);
+  });
   it("round trips imperial through metric without early rounding",()=>{
     expect(fromGrams(toGrams(fromGrams(toGrams(225,"imperial"),"metric"),"metric"),"imperial")).toBeCloseTo(225,9);
     expect(fromMillimeters(toMillimeters(fromMillimeters(toMillimeters(1,"imperial"),"metric"),"metric"),"imperial")).toBe(1);

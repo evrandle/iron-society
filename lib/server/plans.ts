@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toMillimeters } from "../domain";
-import { date, exercises, exerciseUnits, sharing, slug, uuid, type Exercise } from "../training";
+import { date, exercises, exerciseUnits, liftMetric, sharing, slug, uuid, type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -88,7 +88,7 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
         if(item.kind!=="strength" || !item.fraction) return item;
         const {rows:[latest]}=await client.query(
           `select value,performed_at from observations where club=$1 and athlete=$2 and metric=$3 and protocol='estimated-v1'
-           and performed_at<=$4 order by performed_at desc,value desc limit 1`,[c.id,c.athlete,key,now()]);
+           and performed_at<=$4 order by performed_at desc,value desc limit 1`,[c.id,c.athlete,liftMetric(item.name),now()]);
         const age=latest?Math.floor((+now()-+latest.performed_at)/86400000):Infinity;
         if(age>90) return {...item,load:undefined,source:"No recent estimate • enter a manual load"};
         return {...item,load:roundLoad(fromGrams(Number(latest.value),mode),item.fraction,mode==="metric"?2.5:5),

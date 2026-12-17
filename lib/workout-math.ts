@@ -1,5 +1,5 @@
 import { estMax, toGrams, toMillimeters } from "./domain";
-import { slug, type Draft } from "./training";
+import { liftMetric, type Draft } from "./training";
 
 export function summarize(input:Draft) {
   let volume=0;
@@ -12,7 +12,7 @@ export function summarize(input:Draft) {
       continue;
     }
     if(row.reps<1) continue;
-    const metric=slug(row.exercise);
+    const metric=liftMetric(row.exercise);
     const load=toGrams(row.load,input.units);
     volume+=load*row.reps;
     const max=estMax(load,row.reps);
