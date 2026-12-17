@@ -3,6 +3,7 @@ export type Member={id:string;name:string;initials:string;role:"owner"|"commissi
 export type Profile=Omit<Member,"role">&{email:string;units:Draft["units"];timezone:string;days:number[];sharing:"club"|"private";onboarded:boolean};
 export type Club={id:string;name:string;timezone:string;role:Member["role"]};
 export type Bootstrap={demo:boolean;sandbox:boolean;demoAthletes:{name:string;email:string;initials:string}[];actor:Profile|null;clubs:Club[]};
+export type InvitationPreview={name:string;status:"available"|"wrong-account"|"accepted";expires_at:string};
 export type Occurrence={id:string;athlete:string;title:string;due:string;original_due:string;status:"scheduled"|"skipped";completed:string|null;version:number;mine:boolean;prescription:{exercises:Exercise[];units:Draft["units"]}|null};
 export type Plan={id:string;plan:string;title:string;author:string;version:number;starts_on:string;weeks:number;weekdays:number[];lighter_weeks:number[];exercises:Exercise[];joined:boolean;input_units:Draft["units"];votes_for:number;votes_against:number;my_vote:boolean|null};
 export type Template={id:string;athlete:string;name:string;visibility:Profile["sharing"];version:number;favorite:boolean;exercises:Exercise[];input_units:Draft["units"]};
@@ -14,5 +15,5 @@ export type Goal={id:string;athlete:string;title:string;metric:string;progress:n
 export type FeedItem=Workout&{name:string;initials:string;athlete:string;performed_at:string;reactions:number;reacted:boolean;prs:string[];comments:{id:string;name:string;body:string;athlete:string}[]};
 export type Feed={items:FeedItem[];next:string|null};
 export type WeeklyTotals={workouts:number;volume:number;distance:number;linked:number;planned:number;prs:number};
-export type Dashboard={today:string;members:Member[];running:{id:string;title:string}|null;occurrences:Occurrence[];meetups:Meetup[];plans:Plan[];templates:Template[];history:Workout[];observations:Observation[];records:Observation[];goals:Goal[];totals:WeeklyTotals;weekly:(Omit<WeeklyTotals,"volume"|"distance">&{name:string;volume:string;distance:string})[];activity:Feed;invites:{id:string;recipient:string|null;expires_at:string;revoked_at:string|null;accepted_by:string|null}[];latest:Record<string,{load:number;reps:number;units:string}>};
+export type Dashboard={today:string;members:Member[];running:{id:string;title:string}|null;occurrences:Occurrence[];meetups:Meetup[];plans:Plan[];templates:Template[];history:Workout[];observations:Observation[];records:Observation[];goals:Goal[];totals:WeeklyTotals;weekly:(Omit<WeeklyTotals,"volume"|"distance">&{name:string;volume:string;distance:string})[];activity:Feed;invites:{id:string;recipient:string|null;expires_at:string;expired:boolean;revoked_at:string|null;accepted_by:string|null}[];latest:Record<string,{load:number;reps:number;units:string}>};
 export type Action=<T=unknown>(name:string,body:object)=>Promise<T>;
