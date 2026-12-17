@@ -112,7 +112,7 @@ export async function eraseAccount(athlete:string,address:string) {
     await client.query("update memberships set status='removed',role='member' where athlete=$1",[athlete]);
     await client.query("delete from email_codes where email=$1",[address]);
     await client.query("delete from invites where inviter=$1 or recipient=$2",[athlete,address]);
-    for(const table of ["logins","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","observations","goals","workouts","occurrences","templates","enrollments"]){
+    for(const table of ["logins","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","season_entries","observations","goals","workouts","occurrences","templates","enrollments"]){
       const column=table==="group_workouts"?"host":"athlete";
       if(table==="group_workouts")await client.query("delete from group_rsvps where group_workout in(select id from group_workouts where host=$1)",[athlete]);
       await client.query(`delete from ${table} where ${column}=$1`,[athlete]);

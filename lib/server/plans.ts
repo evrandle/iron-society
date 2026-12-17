@@ -78,10 +78,10 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
       const existing=upgrading?(await client.query(`select o.original_due::text,o.due::text from occurrences o join plan_versions v on v.id=o.plan_version
         where o.club=$1 and o.athlete=$2 and v.plan=$3 and o.status<>'superseded'
         and (o.overridden or o.status='skipped' or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded'))`,[c.id,c.athlete,plan.plan])).rows:[];
-      if(upgrading) await client.query(`update occurrences o set status='superseded',version=o.version+1 from plan_versions v
+      if(upgrading) await client.query(`update occurrences o set status='superseded',superseded_at=$5,version=o.version+1 from plan_versions v
         where v.id=o.plan_version and v.plan=$3 and o.club=$1 and o.athlete=$2 and o.due >= $4 and o.original_due >= $4
         and o.status='scheduled' and not o.overridden and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
-      [c.id,c.athlete,plan.plan,todayFor(c)]);
+      [c.id,c.athlete,plan.plan,todayFor(c),now()]);
       const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original,index)=>{
         const item=exerciseUnits(original,plan.input_units,mode);
         const key=keysByIndex.get(index);
@@ -107,8 +107,8 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
         if(upgrading&&(due<todayFor(c)||existing.some(row=>row.original_due===due||row.due===due))) continue;
         const week=1+Math.floor(DateTime.fromISO(due,{zone:"UTC"}).diff(DateTime.fromISO(plan.start,{zone:"UTC"}),"days").days/7);
         const adjusted=plan.lighter_weeks.includes(week) ? rows.map((row)=>({...row,sets:Math.max(1,row.sets-1)})) : rows;
-        await client.query(`insert into occurrences(club,athlete,plan_version,title,original_due,due,prescription)
-          values($1,$2,$3,$4,$5,$5,$6)`,[c.id,c.athlete,id,plan.title,due,JSON.stringify({exercises:adjusted,units:mode})]);
+        await client.query(`insert into occurrences(club,athlete,plan_version,title,original_due,due,prescription,committed_at)
+          values($1,$2,$3,$4,$5,$5,$6,$7)`,[c.id,c.athlete,id,plan.title,due,JSON.stringify({exercises:adjusted,units:mode}),now()]);
       }
     }
     const {rows}=await client.query("select id,due::text,prescription from occurrences where athlete=$1 and plan_version=$2 order by due",[c.athlete,id]);
@@ -150,8 +150,8 @@ export async function copyOccurrence(c:ClubContext,id:string,due:string,allowOve
     const {rows:[source]}=await client.query("select title,prescription from occurrences where id=$1 and club=$2 and athlete=$3 and status<>'superseded'",[id,c.id,c.athlete]);
     if(!source)throw new Problem(404,"Session not found.");
     if(!allowOverlap&&(await client.query("select 1 from occurrences where club=$1 and athlete=$2 and due=$3 and status='scheduled' limit 1",[c.id,c.athlete,due])).rowCount) throw new Problem(409,"A workout is already scheduled on that date.");
-    const {rows:[saved]}=await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription)
-      values($1,$2,$3,$4,$4,$5) returning id`,[c.id,c.athlete,source.title,due,JSON.stringify(source.prescription)]);
+    const {rows:[saved]}=await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at)
+      values($1,$2,$3,$4,$4,$5,$6) returning id`,[c.id,c.athlete,source.title,due,JSON.stringify(source.prescription),now()]);
     return saved;
   });
 }

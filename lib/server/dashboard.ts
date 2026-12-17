@@ -66,8 +66,8 @@ export async function comment(c:ClubContext,workout:string,body:string) {
     join workouts w on w.id=f.workout where f.club=$1 and f.workout=$2 and w.visibility='club' and w.status='completed'`,[c.id,workout,c.athlete,body]);
   if(!rowCount) throw new Problem(404,"Workout is no longer shared.");
 }
-export const testInput=z.object({metric:metrics,value:z.number().positive().max(1000000),units,date,visibility:sharing,
-  mode:z.enum(["standard","tested","indoor"]).default("standard")});
+export const testInput=z.object({metric:metrics,value:z.number().min(-1000).max(1000000),units,date,visibility:sharing,
+  mode:z.enum(["standard","tested","indoor"]).default("standard")}).refine(input=>input.metric==="sit-and-reach"||input.value>0,{message:"Enter a positive result."});
 function canonical(metric:keyof typeof standards,value:number,mode:string) {
   return standards[metric].type==="load"?toGrams(value,mode):value;
 }
@@ -76,9 +76,9 @@ export async function recordTest(c:ClubContext,input:z.infer<typeof testInput>) 
   const current=DateTime.fromJSDate(now(),{zone:c.timezone});
   if(input.date>current.toISODate()!) throw new Problem(400,"Test date cannot be in the future.");
   const when=input.date===current.toISODate()?current:DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12});
-  const {rows:[row]}=await db.query(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source)
-    values($1,$2,$3,$4,'manual',$5,$6,$7,'manual') returning id,value,protocol`,
-    [c.id,c.athlete,input.metric,protocol,canonical(input.metric,input.value,input.units),when.toJSDate(),input.visibility]);
+  const {rows:[row]}=await db.query(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source,local_date,timezone)
+    values($1,$2,$3,$4,'manual',$5,$6,$7,'manual',$8,$9) returning id,value,protocol`,
+    [c.id,c.athlete,input.metric,protocol,canonical(input.metric,input.value,input.units),when.toJSDate(),input.visibility,input.date,c.timezone]);
   return row;
 }
 export const goalInput=z.object({id:uuid.optional(),version:z.number().int().positive().optional(),

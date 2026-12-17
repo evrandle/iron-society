@@ -138,7 +138,7 @@ export function Progress({data,profile,action,zone}:{data:Dashboard;profile:Prof
       <BenchmarkSelect metric={editor.metric} onChange={next=>setEditor({...editor,metric:next})}/>
       <p>{standards[editor.metric].type==="time"?"Enter measured elapsed seconds; don’t extrapolate from another distance.":"Only enter a result measured under this movement standard."}</p>
       <div className="form-grid">
-        <label key={`result:${editor.metric}`}>Result ({benchmarkUnit(editor.metric,profile.units)})<input type="number" min=".01" max="1000000" step="any" name="result" required/></label>
+        <label key={`result:${editor.metric}`}>Result ({benchmarkUnit(editor.metric,profile.units)})<input type="number" min={editor.metric==="sit-and-reach"?-1000:.01} max="1000000" step="any" name="result" required/></label>
         <label>Date<input type="date" name="date" defaultValue={data.today} max={data.today} required/></label>
         <label key={`protocol:${editor.metric}`}>Protocol<select name="protocol">{benchmarkProtocols(editor.metric).map(option=><option key={option.mode} value={option.mode}>{option.label}</option>)}</select></label>
         <Visibility sharing={profile.sharing}/>
