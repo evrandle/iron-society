@@ -72,7 +72,7 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     if(input.date && input.date>current.toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const stamp=input.date&&input.date!==current.toISODate()?DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12}):current;
     const {rows:[row]}=await client.query(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,started_at)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),now()]);
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),current.toJSDate()]);
     await remember(client,c,input.operation,"start",row);
     return row;
   });
