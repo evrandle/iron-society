@@ -178,6 +178,8 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   const url=new URL(request.url());
   const club=url.searchParams.get("club")!;
   const operation=request.postDataJSON();
+  const performedNow=await workout(page.request,club,operation.id);
+  expect(performedNow.performed_at).toBe(performedNow.started_at);
   const first=await ok(page.request.post(url.href,{data:operation}));
   expect(await ok(page.request.post(url.href,{data:operation}))).toEqual(first);
   const fresh=await browser.newContext({baseURL});
