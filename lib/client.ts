@@ -22,12 +22,12 @@ function database():Promise<IDBDatabase> {
     request.onerror=()=>reject(request.error);
   });
 }
-export async function local<T>(operation:"get"|"put"|"delete"|"clear",key?:string,value?:T):Promise<T|undefined>{
+export async function local<T>(operation:"get"|"all"|"put"|"delete"|"clear",key?:string,value?:T):Promise<T|undefined>{
   const store=await database();
   return new Promise((resolve,reject)=>{
-    const transaction=store.transaction("drafts",operation==="get"?"readonly":"readwrite");
+    const transaction=store.transaction("drafts",operation==="get"||operation==="all"?"readonly":"readwrite");
     const table=transaction.objectStore("drafts");
-    const request=operation==="get"?table.get(key!):operation==="put"?table.put(value,key!):operation==="delete"?table.delete(key!):table.clear();
+    const request=operation==="get"?table.get(key!):operation==="all"?table.getAll():operation==="put"?table.put(value,key!):operation==="delete"?table.delete(key!):table.clear();
     transaction.oncomplete=()=>{store.close();resolve(request.result as T|undefined);};
     transaction.onerror=()=>{store.close();reject(transaction.error);};
   });
