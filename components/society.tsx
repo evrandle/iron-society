@@ -111,7 +111,7 @@ export default function Society(){
          !sessionRoute&&!offline?<State title="Opening your workout…"/>:<WorkoutEditor key={`${club.id}:${workoutId}`} id={workoutId} club={club} profile={profile} latest={data?.latest??{}} refresh={refresh} today={data?.today??DateTime.now().toISODate()!}/>:
          error?<State title={error instanceof APIError&&error.status===403?"Access denied":"Could not load the clubhouse"}><p>{error.message}</p><button className="button" onClick={()=>refresh().catch(setError)}>Try again</button><button className="button" onClick={()=>void reloadBoot().then(()=>{setError(null);navigate("/home");}).catch(setError)}>Refresh memberships</button></State>:
          !data?<State title="Opening the clubhouse…"><p>Loading real training data.</p></State>:
-         selected==="train"?<Train data={data} profile={profile} action={action} start={start}/>:
+         selected==="train"?<Train key={club.id} club={club.id} data={data} profile={profile} action={action} start={start}/>:
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
          selected==="progress"?<Progress data={data} profile={profile} action={action}/>:
          selected==="club"?<Clubhouse data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:

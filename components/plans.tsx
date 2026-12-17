@@ -1,14 +1,15 @@
 "use client";
 import { useState } from "react";
+import { api } from "@/lib/client";
 import { defaultExercises,exerciseUnits,type Exercise } from "@/lib/training";
-import type { Action,Dashboard,Plan,Profile,Template } from "@/lib/view";
+import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,value } from "./common";
 import CsvImport from "./csv-import";
 
-type Props={data:Dashboard;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
+type Props={data:Dashboard;club:string;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
 const weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const newExercise=(kind:Exercise["kind"]):Exercise=>({name:"",kind,sets:kind==="cardio"?1:3,reps:5,rest:120});
-export function Train({data,profile,action,start}:Props){
+export function Train({data,club,profile,action,start}:Props){
   const [tab,setTab]=useState("planned"),[form,setForm]=useState<{template?:Template;plan?:Plan;seed?:Exercise[];kind:"template"|"plan"}|null>(null);
   const [error,setError]=useState("");
   const planned=data.occurrences.filter(item=>item.mine&&item.status==="scheduled"&&!item.completed).slice(0,8);
@@ -37,11 +38,27 @@ export function Train({data,profile,action,start}:Props){
       {item.athlete===profile.id&&<button className="button" onClick={()=>setForm({kind:"template",template:item})}>Edit</button>}
       <button className="button" onClick={()=>setForm({kind:"template",seed:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))})}>Duplicate</button><button className="button" onClick={()=>setForm({kind:"plan",seed:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))})}>Use in plan</button></div>
       </details>):<Empty>No saved templates yet.</Empty>}</section>}
-    {tab==="history"&&<section className="card card-pad"><h2>My workouts</h2>{data.history.length?data.history.map(item=><div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{dayLabel(item.local_date)} · {item.visibility==="club"?"Club-visible":"Private"}</small></div><Link className="button" href={`/train/session/${item.id}`}>View</Link></div>):<Empty>No completed workouts yet.</Empty>}</section>}
+    {tab==="history"&&<History club={club} latest={{items:data.history,next:data.historyNext}}/>}
     {tab==="history"&&<CsvImport action={action}/>}
     {form&&<PlanEditor key={form.plan?.id??form.template?.id??`${form.kind}:${form.seed?.map(item=>item.name).join(",")}`} {...form} close={()=>setForm(null)} today={data.today} profile={profile} action={action}/>}
     {error&&<p role="alert" className="error">{error}</p>}
   </>;
+}
+function History({club,latest}:{club:string;latest:WorkoutHistory}){
+  const [loaded,setLoaded]=useState<WorkoutHistory|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const next=loaded?loaded.next:latest.next;
+  const rows=[...latest.items,...(loaded?.items??[]).filter(row=>!latest.items.some(item=>item.id===row.id))];
+  async function loadOlder(){
+    if(!next)return;
+    setBusy(true);setError("");
+    try{
+      const page=await api<WorkoutHistory>("workout-history",club,undefined,{cursor:next});
+      setLoaded(old=>({items:[...(old?.items??[]),...page.items],next:page.next}));
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <section className="card card-pad"><h2>My workouts</h2>{rows.length?rows.map(item=><div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{dayLabel(item.local_date)} · {item.visibility==="club"?"Club-visible":"Private"}</small></div><Link className="button" href={`/train/session/${item.id}`}>View</Link></div>):<Empty>No completed workouts yet.</Empty>}
+    {next&&<button className="button" disabled={busy} onClick={()=>void loadOlder()}>{busy?"Loading…":"Load older"}</button>}{error&&<p className="error" role="alert">{error}</p>}
+  </section>;
 }
 function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits:Profile["units"]}){
   const describe=(plan:Plan)=>plan.exercises.map(raw=>{

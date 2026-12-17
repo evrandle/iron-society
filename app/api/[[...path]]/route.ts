@@ -8,7 +8,7 @@ import { csvInput } from "@/lib/csv";
 import { acceptInvite, clubFor, clubInput, clubsFor, createClub, createInvite, eraseAccount, leaveClub, manageMember, membershipInput, previewInvite, profileInput, revokeInvite, updateProfile } from "@/lib/server/membership";
 import { copyOccurrence, favoriteTemplate, groupInput, joinPlan, moveInput, moveOccurrence, planInput, planMeetup, publishPlan, rsvp, saveTemplate, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
 import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
-import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput } from "@/lib/server/dashboard";
+import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
 import { date,uuid } from "@/lib/training";
 
 export const dynamic="force-dynamic";
@@ -75,6 +75,7 @@ async function run(request:NextRequest) {
         return reply({...await dashboard(c,start,end),today});
       }
       if(action==="feed") return reply(await feed(c,query.get("cursor")));
+      if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>

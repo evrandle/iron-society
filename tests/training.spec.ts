@@ -1,7 +1,7 @@
 import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
 import pg from "pg";
 import { createHash,randomUUID } from "node:crypto";
-import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
+import type { Bootstrap,Dashboard,FullWorkout,WorkoutHistory } from "../lib/view";
 import type { Draft } from "../lib/training";
 import { autoMapping,csvTemplate,parseCSV } from "../lib/csv";
 
@@ -239,5 +239,35 @@ test("Progress separates tested singles from estimated history",async({page})=>{
   await expect(page.getByRole("heading",{name:"Benchmark history"})).toBeVisible();
   await page.getByLabel("History protocol").selectOption("tested-v1");
   await page.getByText("Show results table").click();
-  await expect(page.getByRole("cell",{name:"224.5 lb",exact:true})).toBeVisible();
+  await expect(page.getByRole("cell",{name:"224.5 lb",exact:true}).first()).toBeVisible();
+});
+
+test("Train loads older private imports without duplicates or crossing athlete scope",async({page,playwright,baseURL})=>{
+  await auth(page.request,alex);
+  const club=await newClub(page.request);
+  const other=await playwright.request.newContext({baseURL});
+  await auth(other,bea);
+  await ok(accept(other,(await invite(page.request,club)).token));
+  const header=csvTemplate.split("\n")[0];
+  const csv=[header,"2025-01-01,Oldest effort,Run,cardio,mi,,,3,1800,work",
+    ...Array.from({length:34},(_,i)=>`2025-01-02,Import ${i},Run,cardio,mi,,,3,1800,work`)].join("\n");
+  expect((await ok<{imported:number}>(mutation(page.request,"csv-import",club,{csv,mapping:autoMapping(parseCSV(csv)[0])}))).imported).toBe(35);
+  const first=await ok<WorkoutHistory>(page.request.get(`/api/workout-history?club=${club}`));
+  expect(first.items).toHaveLength(32);
+  const next=`/api/workout-history?club=${club}&cursor=${first.next}`;
+  const older=await ok<WorkoutHistory>(page.request.get(next));
+  expect(older.items).toHaveLength(3);
+  expect(new Set([...first.items,...older.items].map(row=>row.id)).size).toBe(35);
+  expect(await ok<WorkoutHistory>(other.get(next))).toEqual({items:[],next:null});
+  expect((await page.request.get(`/api/workout-history?club=${club}&cursor=broken`)).status()).toBe(400);
+  await page.goto("/train");
+  await page.getByRole("combobox",{name:"Switch club"}).selectOption(club);
+  await expect(page.getByRole("heading",{name:"Welcome back, Alex."})).toBeVisible();
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Train",exact:true}).click();
+  await page.getByRole("button",{name:"History",exact:true}).click();
+  await expect(page.getByText("Oldest effort",{exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Load older",exact:true}).click();
+  await page.locator(".list-row").filter({hasText:"Oldest effort"}).getByRole("link",{name:"View",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Oldest effort",exact:true})).toBeVisible();
+  await other.dispose();
 });
