@@ -180,7 +180,8 @@ export async function clubTraditions(c:ClubContext){
         if(m.mode==="distance")score=clamp(100*(r.format==="cooperative"?totalMiles:contributions.find(x=>x.athlete===p.athlete)!.miles)/m.miles);
         if(m.mode==="conditions")score=m.conditions.every(cond=>{
           const fact=result(p.athlete,cond.metric,cond.protocol),standard=standards[cond.metric];
-          return !!fact&&standard.direction*(fact.value-(standard.type==="load"?toGrams(cond.target,"imperial"):cond.target))>=0;
+          const threshold=standard.type==="load"?Number(toGrams(cond.target,"imperial").toFixed(8)):cond.target;
+          return !!fact&&standard.direction*(fact.value-threshold)>=0;
         })?100:0;
         if(m.mode==="adherence")score=clamp(100*(attendance(p.athlete,e.starts,e.ends)??0)/m.target);
         if(m.mode==="checklist")score=m.items.every(item=>logs.some(a=>a.athlete===p.athlete&&a.discipline===item&&shared(a)))?100:0;

@@ -65,6 +65,15 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
     }
     expect((await event(closedRotation)).matches[0].pairs).toMatchObject([{left:bea.name,right:cal.name,status:"Right wins"}]);
 
+    const {id:threshold}=await read<{id:string}>(post(owner,"club-event",{name:"Exact bench threshold",starts:today,ends:today,
+      rules:{kind:"challenge",format:"solo",participants:[bea.id],measure:{mode:"conditions",
+        conditions:[{metric:"bench-press",protocol:"tested-v1",target:225}]}}}));
+    await read(action(bea.context,threshold,"enter"));
+    await read(post(bea.context,"test",{metric:"bench-press",value:224.99,date:today,visibility:"club",units:"imperial",mode:"tested"}));
+    expect((await event(threshold)).standings).toMatchObject([{athlete:bea.id,score:0}]);
+    await read(post(bea.context,"test",{metric:"bench-press",value:225,date:today,visibility:"club",units:"imperial",mode:"tested"}));
+    expect((await event(threshold)).standings).toMatchObject([{athlete:bea.id,score:100}]);
+
     const saturday=monday.plus({days:5});
     const {id:combine}=await read<{id:string}>(post(owner,"club-event",{name:"Foundry combine test",starts:saturday.toISODate(),
       ends:saturday.plus({days:1}).toISODate(),rules:{kind:"combine",participants:[bea.id,cal.id],judges:[],alternatives:true,
