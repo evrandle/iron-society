@@ -5,6 +5,21 @@ import { summarize } from "../lib/workout-math";
 import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
 import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
+import { rankPoints,roundRobin,uniqueDistance } from "../lib/traditions";
+
+describe("M3 club scoring",()=>{
+  it("rotates byes and uses every pair only once",()=>{
+    const rounds=roundRobin(["A","B","C","D","E"]);
+    expect(rounds).toHaveLength(5);
+    const pairs=rounds.flatMap(r=>r.pairs);
+    expect(new Set(pairs.filter(pair=>pair.every(Boolean)).map(pair=>[...pair].sort().join(""))).size).toBe(10);
+    expect(new Set(pairs.filter(pair=>pair.includes(null)).flat().filter(Boolean)).size).toBe(5);
+  });
+  it("awards shared ranked points, zero for missing scores and once-only distance",()=>{
+    expect(rankPoints([12,12,5,null])).toEqual([100,100,100/3,0]);
+    expect(uniqueDistance([{id:"run",distance:1000},{id:"run",distance:1000},{id:"bike",distance:2000}])).toBe(3000);
+  });
+});
 
 describe("M2.1 competition scoring",()=>{
   it("uses the five frozen weights and normalizes when there are no due challenges",()=>{

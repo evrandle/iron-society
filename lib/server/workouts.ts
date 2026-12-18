@@ -8,8 +8,9 @@ import type { ClubContext } from "./membership";
 
 export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),units});
 export const draftInput=z.object({id:uuid,version:z.number().int().positive(),draft});
-export const finishInput=draftInput.extend({operation:uuid,visibility:sharing});
-export const editInput=finishInput.extend({date:date.optional(),title:z.string().trim().min(1).max(100)});
+const completionInput=draftInput.extend({operation:uuid,visibility:sharing});
+export const finishInput=completionInput.extend({finishedAt:z.iso.datetime().optional()});
+export const editInput=completionInput.extend({date:date.optional(),title:z.string().trim().min(1).max(100)});
 const historySelect="id,club,athlete,title,status,performed_at,local_date::text,started_at,finished_at,visibility,version,draft,note,volume_g,distance_mm,occurrence";
 async function serialize(client:PoolClient,c:ClubContext) {
   await client.query("select id from athletes where id=$1 for update",[c.athlete]);
@@ -99,6 +100,7 @@ async function rebuild(client:PoolClient,c:ClubContext,input:z.infer<typeof fini
   else await client.query("delete from feed_events where workout=$1",[input.id]);
 }
 export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInput>|z.infer<typeof editInput>,edit=false) {
+  const received=now();
   return transaction(async(client)=>{
     await serialize(client,c);
     const kind=edit?"edit":"finish";
@@ -112,10 +114,12 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     const dateInput="date" in input?input.date:undefined;
     if(dateInput&&dateInput>DateTime.fromJSDate(now(),{zone:row.timezone}).toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const when=dateInput&&dateInput!==row.local_date?DateTime.fromISO(dateInput,{zone:row.timezone}).set({hour:12}).toJSDate():row.performed_at;
+    const confirmed="finishedAt" in input&&input.finishedAt?Date.parse(input.finishedAt):+received;
+    const finished=new Date(Math.min(+received,Math.max(+row.started_at,confirmed)));
     const {rows:[saved]}=await client.query(`update workouts set status='completed', finished_at=coalesce(finished_at,$2),
       visibility=$3,draft=$4,note=$5,volume_g=$6,distance_mm=$7,version=version+1,title=$8,performed_at=$9,local_date=$10 where id=$1
-      returning id,version,visibility,volume_g,distance_mm`,
-      [row.id,now(),input.visibility,JSON.stringify(input.draft),input.draft.note,volume.volume,volume.distance,"title" in input?input.title:row.title,when,dateInput??row.local_date]);
+      returning id,version,visibility,volume_g,distance_mm,finished_at`,
+      [row.id,finished,input.visibility,JSON.stringify(input.draft),input.draft.note,volume.volume,volume.distance,"title" in input?input.title:row.title,when,dateInput??row.local_date]);
     await rebuild(client,c,input,volume,when);
     await client.query("insert into outbox(club,source,kind,dedupe_key) values($1,$2,$3,$4)",[c.id,row.id,kind,`${row.id}:${saved.version}`]);
     const result={...saved,milestones:await milestones(client,row.id)};

@@ -8,6 +8,7 @@ import { standards } from "@/lib/training";
 import type { Action, Club, Dashboard, Profile } from "@/lib/view";
 import { dayLabel, Empty, Form, formatNumber, Header, State, value } from "./common";
 import { Clubhouse } from "./people";
+import { Traditions } from "./traditions";
 
 type Card=CompetitionView["personal"];
 type Season=NonNullable<CompetitionView["season"]>;
@@ -127,8 +128,9 @@ export function Competition({club,data,profile,action}:{club:Club;data:Dashboard
   },[fetchModel,data]);
   const card=model?.cards.find(c=>c.id===viewer);
   return <CompetitionClub.Provider value={club.id}><Header kicker="THE FIELDHOUSE" title="Compete" description="Measure progress, show up for your commitments, and play the long game."/>
-    <div className="competition-tabs" aria-label="Competition views">{[["standings","Standings"],["cards","Player cards"],["records","Club records"]].map(([id,label])=><button key={id} className={`button ${tab===id?"button-primary":""}`} aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</div>
+    <div className="competition-tabs" aria-label="Competition views">{[["standings","Standings"],["cards","Player cards"],["records","Club records"],["traditions","Traditions"]].map(([id,label])=><button key={id} className={`button ${tab===id?"button-primary":""}`} aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</div>
     {tab==="records"?<Clubhouse data={data} profile={profile} club={club} action={action} recordsOnly/>:
+     tab==="traditions"?<Traditions club={club} data={data} profile={profile}/>:
      error?<State title="Competition unavailable"><p>{error}</p><button className="button" onClick={()=>void reload().catch(e=>setError(e.message))}>Retry</button></State>:
      !model?<State title="Opening competition…"/>:
      tab==="standings"?<Championship key={model.season?.id} data={model} manager={club.role!=="member"} pick={setSeason} reload={reload}/>:

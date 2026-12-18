@@ -44,8 +44,46 @@ async function seedSeason(client){
     where o.club=$1 and o.title='Recovery Run' and o.original_due>=$3`,[club.id,season.id,start.toISODate()]);
   console.log("Seeded the Foundry Training League and an archive rehearsal.");
 }
+async function seedTraditions(client){
+  const {rows:[club]}=await client.query("select id,timezone from clubs where name='Foundry Athletics'");
+  if(!club||(await client.query("select 1 from club_events where club=$1 and name='Foundry to the Coast'",[club.id])).rowCount)return;
+  const {rows:members}=await client.query("select athlete,role from memberships where club=$1 and status='active' order by athlete",[club.id]);
+  const owner=members.find(m=>m.role==="owner").athlete,participants=members.map(m=>m.athlete);
+  const today=DateTime.fromISO(process.env.IRON_CLOCK||new Date().toISOString(),{zone:club.timezone});
+  const add=async(name,start,end,rules,entered=false)=>{
+    const {rows:[row]}=await client.query(`insert into club_events(club,author,name,kind,starts,ends,rules)
+      values($1,$2,$3,$4,$5,$6,$7) returning id`,[club.id,owner,name,rules.kind,start.toISODate(),end.toISODate(),JSON.stringify(rules)]);
+    if(entered)await client.query("insert into club_event_entries(club,event,athlete) select $1,$2,unnest($3::uuid[])",[club.id,row.id,participants]);
+  };
+  const route={kind:"challenge",format:"cooperative",participants,measure:{mode:"distance",miles:60,from:"Foundry",to:"The Coast",milestones:[10,25,50,60]}};
+  await add("Foundry to the Coast",today.minus({weeks:2}),today.plus({weeks:4}),route,true);
+  const monday=today.startOf("week").plus({weeks:1});
+  const matchWeeks=participants.length%2?participants.length:participants.length-1;
+  await add("Foundry weekly rotation",monday,monday.plus({weeks:matchWeeks}).minus({days:1}),{kind:"matchups",participants},true);
+  const saturday=monday.plus({days:5});
+  const disciplines=[
+    ["Bench press","tested-v1",1],["Back squat","tested-v1",1],["Deadlift","tested-v1",1],["Strict pull-ups","strict-v1",1],
+    ["Broad jump","standing-v1",1],["400 m","measured-outdoor-v1",-1],["Mile","measured-outdoor-v1",-1],["2K row","ergometer-v1",-1],
+    ["Farmer carry","fixed-load-v1",1],["Dead hang","strict-v1",1],
+  ].map(([name,protocol,direction],i)=>({name,protocol,direction,day:i<5?0:1,heat:`${9+Math.floor((i%5)/2)}:${i%5%2?"30":"00"}`.padStart(5,"0"),attempts:3,rest:15}));
+  await add("Foundry annual combine",saturday,saturday.plus({days:1}),{kind:"combine",participants:[],judges:[owner],disciplines,alternatives:true});
+  const bench=(target)=>({metric:"bench-press",protocol:"tested-v1",target}),mile=(target)=>({metric:"mile",protocol:"measured-outdoor-v1",target});
+  const examples=[
+    ["225 lb bench + sub-7 mile",{mode:"conditions",conditions:[bench(225),mile(419.999)]}],
+    ["Optional: 500 lb deadlift + sub-5 mile",{mode:"conditions",conditions:[{metric:"deadlift",protocol:"tested-v1",target:500},mile(299.999)]}],
+    ["100-mile month",{mode:"distance",miles:100,milestones:[25,50,75,100]}],
+    ["Perfect month",{mode:"adherence",target:100}],
+    ["Fastest 2K row",{mode:"best",metric:"2k-row",protocol:"ergometer-v1"}],
+    ["12-week consistency",{mode:"adherence",target:90}],
+    ["Birthday club event",{mode:"checklist",items:["Join the club warm-up","Complete a self-selected activity"]}],
+  ];
+  for(const [name,measure] of examples)await add(name,monday,measure.mode==="adherence"&&measure.target===90?monday.plus({weeks:12}).minus({days:1}):monday.plus({days:29}),{kind:"challenge",format:"solo",participants:[],measure});
+  await client.query("insert into club_awards(club,athlete,author,name,kind,awarded_at) values($1,$2,$2,'Foundry traveling belt','belt',$3)",
+    [club.id,owner,today.minus({weeks:6}).toJSDate()]);
+  console.log("Seeded Foundry challenges, matchups, a weekend combine and traveling belt history.");
+}
 export async function seed(client){
-  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);console.log("Demo fixtures already exist.");return;}
+  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);await seedTraditions(client);console.log("Demo fixtures already exist.");return;}
   const q=(s,args)=>client.query(s,args);
   const first=async(s,args)=>(await q(s,args)).rows[0];
   const members=[];
@@ -103,4 +141,5 @@ export async function seed(client){
   }
   console.log("Seeded Foundry Athletics (four members, 16 weeks each), Summit Athletics (outsider), and Empty Club.");
   await seedSeason(client);
+  await seedTraditions(client);
 }
