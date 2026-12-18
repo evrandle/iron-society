@@ -12,6 +12,7 @@ import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDra
 import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
 import { date,uuid } from "@/lib/training";
 import { addClubEvent,changeClubEvent,clubTraditions,eventInput,eventsAction,shareInput,shareWorkoutCard } from "@/lib/server/traditions";
+import { annualRecap,changePhoto,photoAction,photoInput,photoPixels,photoSize,progressPhotos,recapShare,recapShareCard,recapYear,uploadPhoto } from "@/lib/server/club-history";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
@@ -32,6 +33,21 @@ function validationMessage(issue:z.core.$ZodIssue) {
 }
 export async function GET(request:NextRequest) { return run(request); }
 export async function POST(request:NextRequest) { return run(request); }
+async function photoBody(request:NextRequest){
+  const reader=request.body?.getReader();
+  if(!reader)throw new Problem(400,"An image is required.");
+  const chunks:Uint8Array[]=[];
+  let bytes=0;
+  while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    bytes+=value.length;
+    if(bytes>Math.ceil(photoSize/3)*4+4096){await reader.cancel();throw new Problem(413,"Photos must be 4 MB or smaller.");}
+    chunks.push(value);
+  }
+  try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}
+  catch{throw new Problem(400,"Invalid JSON.");}
+}
 async function run(request:NextRequest) {
   try {
     const action=request.nextUrl.pathname.slice(5);
@@ -43,7 +59,7 @@ async function run(request:NextRequest) {
       if(origin && new URL(origin).host!==(request.headers.get("host")??request.nextUrl.host)) throw new Problem(403,"Invalid request origin.");
       if(!request.headers.get("content-type")?.startsWith("application/json")) throw new Problem(415,"JSON is required.");
     }
-    const body=post ? await request.json().catch(()=>{throw new Problem(400,"Invalid JSON.");}) : null;
+    const body=post&&action!=="upload-photo" ? await request.json().catch(()=>{throw new Problem(400,"Invalid JSON.");}) : null;
     if(!post && action==="invite") {
       const invite=inviteToken.safeParse(query.get("token"));
       return reply(invite.success?await previewInvite(invite.data,await viewer(session)):null);
@@ -95,6 +111,11 @@ async function run(request:NextRequest) {
       if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
       if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
       if(action==="traditions") return reply(await clubTraditions(c));
+      if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
+      if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor")));
+      if(action==="photo") return new NextResponse(await photoPixels(c,session!,uuid.parse(query.get("id")),
+        z.coerce.number().int().positive().parse(query.get("expires")),query.get("signature")??""),
+        {headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>
@@ -109,6 +130,9 @@ async function run(request:NextRequest) {
         case "club-event": return reply(await addClubEvent(c,eventInput.parse(body)));
         case "club-event-action": return reply(await changeClubEvent(c,eventsAction.parse(body)));
         case "workout-share-card": return reply(await shareWorkoutCard(c,uuid.parse(body.id),shareInput.parse(body)));
+        case "recap-share-card": return reply(await recapShareCard(c,recapShare.parse(body)));
+        case "upload-photo": await throttle(`photo:${actor.id}`,12,3600000);return reply(await uploadPhoto(c,photoInput.parse(await photoBody(request))),201);
+        case "change-photo": return reply(await changePhoto(c,photoAction.parse(body)));
         case "revoke-invite": await revokeInvite(c,uuid.parse(body.id)); break;
         case "member": await manageMember(c,membershipInput.parse(body)); break;
         case "template": return reply(await saveTemplate(c,templateInput.parse(body),actor.units));

@@ -64,6 +64,14 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
         $5::date::timestamp+interval '20 hours','club','{}')`,[club,a.id,occurrence.id,due,a===bea?nextWeek:due]);
     }
     expect((await event(closedRotation)).matches[0].pairs).toMatchObject([{left:bea.name,right:cal.name,status:"Right wins"}]);
+    expect((await event(closedRotation)).rivalry).toEqual(expect.arrayContaining([
+      expect.objectContaining({athlete:bea.id,streak:"1L"}),expect.objectContaining({athlete:cal.id,streak:"1W"}),
+    ]));
+    const rematch={round:1,a:bea.id,b:cal.id};
+    expect((await action(bea.context,closedRotation,"rematch",rematch)).status()).toBe(403);
+    const {id:rematchId}=await read<{id:string}>(action(owner,closedRotation,"rematch",rematch));
+    expect(await read(action(owner,closedRotation,"rematch",rematch))).toEqual({id:rematchId});
+    expect(await event(rematchId)).toMatchObject({starts:monday.toISODate(),matches:[{event:"Adherence",pairs:[{a:bea.id,b:cal.id,status:"Upcoming"}]}]});
 
     const {id:offlineRotation}=await read<{id:string}>(post(owner,"club-event",{name:"Offline attendance round",starts:monday.toISODate(),
       ends:monday.plus({days:6}).toISODate(),rules:{kind:"matchups",participants:[alex.id,cal.id]}}));
@@ -180,6 +188,16 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
     await page.getByRole("button",{name:"Traditions",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Coast relay test"})).toBeVisible();
     await expect(page.getByRole("heading",{name:"Trophy cabinet"})).toBeVisible();
+    await page.emulateMedia({media:"print"});
+    await page.evaluate(()=>{window.print=()=>{
+      const printed=[...document.querySelectorAll<HTMLElement>(".printed-scorecard")].filter(e=>e.getClientRects().length);
+      document.body.dataset.printedScorecard=printed.map(e=>e.textContent).join(" ");
+      document.body.dataset.printSidebars=String(document.querySelector(".sidebar")?.getClientRects().length);
+    };});
+    await page.getByRole("button",{name:"Print scorecard",exact:true}).click();
+    await expect(page.locator("body")).toHaveAttribute("data-printed-scorecard",/Foundry combine test.*Schedule and protocols.*Valid results by athlete.*Bea Santos.*410/s);
+    await expect(page.locator("body")).toHaveAttribute("data-print-sidebars","0");
+    await page.emulateMedia({media:"screen"});
   }finally{
     await db.end();
     await Promise.all(clients.map(context=>context.dispose()));
