@@ -1,5 +1,5 @@
 "use client";
-import { useCallback,useEffect,useRef,useState } from "react";
+import { useCallback,useEffect,useEffectEvent,useRef,useState } from "react";
 import { api,APIError,local,navigate,prepareOffline,wallClock } from "@/lib/client";
 import { formatTime,fromGrams,fromMillimeters,toGrams } from "@/lib/domain";
 import { blankRow,completedSetError,type Draft,type SetRow } from "@/lib/training";
@@ -17,7 +17,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
   const [savingLocally,setSavingLocally]=useState(false);
   const [offline,setOffline]=useState(false),[offlineReady,setOfflineReady]=useState(false),[clock,setClock]=useState(0),[title,setTitle]=useState(initial?.workout.title??""),[date,setDate]=useState(initial?.workout.local_date??"");
   const [visibility,setVisibility]=useState<Profile["sharing"]>(initial?.pending?.visibility??profile.sharing),[expanded,setExpanded]=useState("");
-  const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false),localWrite=useRef(0);
+  const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false),localWrite=useRef(0),loadRequest=useRef(0);
   const track=useCallback((next:LocalWorkout|null)=>{current.current=next;setModel(next);},[]);
   const persist=useCallback(async(next:LocalWorkout)=>{
     const write=++localWrite.current;
@@ -26,20 +26,26 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
     finally{if(write===localWrite.current)setSavingLocally(false);}
   },[id,track]);
   const load=useCallback(async()=>{
+    const request=++loadRequest.current,previous=current.current;
+    const superseded=()=>request!==loadRequest.current||current.current!==previous;
     setError("");setDenied(false);
     const stored=await local<LocalWorkout>("get",id).catch(()=>undefined);
     try {
       const workout=await api<FullWorkout>("workout",club.id,undefined,{id});
+      if(superseded())return;
       setTitle(workout.title);setDate(workout.local_date);setVisibility(workout.status==="active"?profile.sharing:workout.visibility);
       const ownStored=stored?.profile.id===profile.id&&stored.club.id===club.id?stored:null;
       if(ownStored?.dirty) {
         if(workout.status==="completed"&&ownStored.pending){
           try {
             await api("finish",club.id,{id,version:ownStored.workout.version,draft:ownStored.draft,startedAt:ownStored.startRequestedAt,...ownStored.pending});
+            if(superseded())return;
             await local("delete",id).catch(()=>undefined);
+            if(superseded())return;
             track({club,profile,workout,draft:workout.draft,dirty:false});
             return;
           } catch(e) {
+            if(superseded())return;
             if(!(e instanceof APIError)||e.status!==409)throw e;
           }
         }
@@ -48,9 +54,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
       } else if(workout.status==="active") await persist({club,profile,workout,draft:workout.draft,dirty:false});
       else {
         await local("delete",id).catch(()=>undefined);
+        if(superseded())return;
         track({club,profile,workout,draft:workout.draft,dirty:false});
       }
     } catch(e) {
+      if(superseded())return;
       if(!navigator.onLine&&stored&&stored.profile.id===profile.id&&stored.club.id===club.id) {
         track(stored);setTitle(stored.workout.title);setDate(stored.workout.local_date);setVisibility(stored.pending?.visibility??profile.sharing);
       } else {
@@ -59,21 +67,29 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
       }
     }
   },[id,club,profile,track,persist]);
+  const loadForSession=useEffectEvent(()=>{
+    if(!initial){void load();return;}
+    const request=++loadRequest.current,previous=current.current;
+    void local<LocalWorkout>("get",id).then(stored=>{
+      if(request!==loadRequest.current||current.current!==previous)return;
+      if(stored&&stored.profile.id===profile.id&&stored.club.id===club.id){
+        track(stored);setTitle(stored.workout.title);setDate(stored.workout.local_date);setVisibility(stored.pending?.visibility??profile.sharing);
+      }
+    }).catch(()=>undefined);
+  });
+  const invalidateLoad=useCallback(()=>{loadRequest.current++;},[]);
   useEffect(()=>{
     function network(){setOffline(!navigator.onLine);}
+    let live=true;
     queueMicrotask(()=>{
+      if(!live)return;
       network();setClock(Date.now());
-      if(!initial) void load();
-      else void local<LocalWorkout>("get",id).then(stored=>{
-        if(stored&&stored.profile.id===profile.id&&stored.club.id===club.id){
-          track(stored);setTitle(stored.workout.title);setDate(stored.workout.local_date);setVisibility(stored.pending?.visibility??profile.sharing);
-        }
-      }).catch(()=>undefined);
+      loadForSession();
     });
     window.addEventListener("online",network);window.addEventListener("offline",network);
     const interval=setInterval(()=>setClock(Date.now()),500);
-    return()=>{window.removeEventListener("online",network);window.removeEventListener("offline",network);clearInterval(interval);};
-  },[club.id,id,initial,load,profile.id,profile.sharing,track]);
+    return()=>{live=false;invalidateLoad();window.removeEventListener("online",network);window.removeEventListener("offline",network);clearInterval(interval);};
+  },[club.id,id,profile.id,invalidateLoad]);
   const active=model?.workout.status==="active";
   useEffect(()=>{if(active&&navigator.onLine) void prepareOffline().then(setOfflineReady);},[active]);
 

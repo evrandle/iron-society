@@ -59,6 +59,33 @@ test("same-title previews stay bound to their placement and record the week of S
   }
 });
 
+test("refreshing the dashboard after Start does not reload the workout or lose a checked set",async({page})=>{
+  const request=page.request;
+  await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Start refresh ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const post=(action:string,data:object)=>request.post(`/api/${action}?club=${club}`,{data});
+  const {id}=await read<{id:string}>(post("start",{title:"Refresh while logging",units:"imperial",operation:randomUUID(),
+    deferStart:true,exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5,load:95,rest:0}]}));
+  try{
+    await page.goto(`/train/session/${id}`);
+    const start=page.getByRole("button",{name:"Start",exact:true});
+    await expect(start).toBeEnabled();
+    let reloads=0;
+    page.on("request",req=>{if(new URL(req.url()).pathname==="/api/workout")reloads++;});
+    const refreshed=page.waitForResponse(async response=>new URL(response.url()).pathname==="/api/dashboard"&&
+      response.ok()&&(await response.json() as Dashboard).running?.started===true);
+    await start.click();
+    await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+    await refreshed;
+    const load=()=>read<FullWorkout>(request.get(`/api/workout?club=${club}&id=${id}`));
+    await expect.poll(async()=>(await load()).draft.rows[0].done).toBe(true);
+    await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toBeVisible();
+    expect(reloads).toBe(0);
+  }finally{
+    await read(post("discard",{id}));
+  }
+});
+
 test("a rejected Start in another club does not restart the draft on reopen",async({page})=>{
   const request=page.request;
   await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
