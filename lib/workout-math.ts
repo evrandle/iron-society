@@ -8,20 +8,23 @@ export function summarize(input:Draft) {
   const observations=new Map<string,{metric:string;protocol:string;attempt:string;value:number}>();
   for(const row of input.rows.filter((set)=>set.done&&set.type!=="warmup")) {
     if(row.kind==="cardio") {
-      if(row.seconds>0) { distance+=toMillimeters(row.distance,input.units); moving+=row.seconds; }
+      const seconds=Number.isFinite(row.seconds)?row.seconds:0;
+      const dist=Number.isFinite(row.distance)?row.distance:0;
+      if(seconds>0) { distance+=toMillimeters(dist,input.units); moving+=seconds; }
       continue;
     }
-    if(row.reps<1) continue;
+    const reps=Number.isFinite(row.reps)?Math.floor(row.reps):0;
+    if(reps<1) continue;
     const metric=liftMetric(row.exercise);
-    const load=toGrams(row.load,input.units);
-    volume+=load*row.reps;
+    const load=toGrams(Number.isFinite(row.load)?row.load:0,input.units);
+    volume+=load*reps;
     if(["strict-pull-up","push-up"].includes(metric)) {
       const key=`${metric}:strict-v1`;
-      if(load===0&&(observations.get(key)?.value??0)<row.reps) observations.set(key,{metric,protocol:"strict-v1",attempt:"best",value:row.reps});
+      if(load===0&&(observations.get(key)?.value??0)<reps) observations.set(key,{metric,protocol:"strict-v1",attempt:"best",value:reps});
       continue;
     }
-    const max=estMax(load,row.reps);
-    for(const [protocol,value] of [["estimated-v1",max],["tested-v1",row.type==="tested"&&row.reps===1?load:null]] as const) {
+    const max=estMax(load,reps);
+    for(const [protocol,value] of [["estimated-v1",max],["tested-v1",row.type==="tested"&&reps===1?load:null]] as const) {
       if(!value) continue;
       const key=`${metric}:${protocol}`;
       if((observations.get(key)?.value??0)<value) observations.set(key,{metric,protocol,attempt:"best",value});

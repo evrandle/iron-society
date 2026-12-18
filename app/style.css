@@ -186,6 +186,11 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .complete[aria-pressed=true]{background:var(--forest);color:#fffbed}
 .set-done .set-line input{background:#edf3e9}
 .set-expanded{padding:9px;margin-top:8px;background:#f6f1e5;border-radius:4px}
+.plate-calc{margin-top:10px}
+.plate-calc-body{display:grid;gap:10px;margin-top:6px}
+.plate-calc-body p{margin:0}
+.read-notes{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.read-notes p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .notes{margin-top:12px}
 .workout-footer{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:9px}
 .workout-footer>div:first-child strong,.summary-grid b{font:500 1.49rem var(--serif);color:var(--forest)}

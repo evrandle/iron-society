@@ -15,6 +15,10 @@ describe("training calculation contract",()=>{
     expect(fromGrams(results.observations[0].value,"imperial")).toBeCloseTo(262.5);
     expect(estMax(225,0)).toBeNull();
     expect(estMax(225,11)).toBeNull();
+    const withBlank=summarize({units:"imperial",rows:[{...row,load:NaN,reps:5},{...row,kind:"cardio",distance:NaN,seconds:NaN}],restEnd:null,pausedAt:null,pausedMs:0,note:""});
+    expect(withBlank.volume).toBe(0);
+    expect(withBlank.distance).toBe(0);
+    expect(withBlank.moving).toBe(0);
   });
   it("rounds scaled prescriptions to practical increments",()=>{
     expect([275,225,315].map(n=>roundLoad(n,.75))).toEqual([205,170,235]);

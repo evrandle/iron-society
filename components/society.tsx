@@ -32,7 +32,11 @@ export default function Society(){
       }
       if(live) setError(e);
     });
-    const update=()=>setOffline(!navigator.onLine);
+    const update=()=>{
+      const nextOffline=!navigator.onLine;
+      setOffline(nextOffline);
+      if(!nextOffline) void reloadBoot().then(()=>{if(live)setError(null);}).catch(e=>{if(live)setError(e);});
+    };
     window.addEventListener("online",update);window.addEventListener("offline",update);
     return()=>{live=false;window.removeEventListener("online",update);window.removeEventListener("offline",update);};
   },[reloadBoot]);
@@ -86,6 +90,7 @@ export default function Society(){
   }
   const profile=boot?.actor??cached?.profile;
   if(!boot&&cached&&workoutId&&profile) return <main className="offline-shell"><WorkoutEditor key={workoutId} id={workoutId} club={cached.club} profile={profile} latest={{}} refresh={async()=>{await reloadBoot();}} today={cached.workout.local_date} initial={cached}/></main>;
+  if(!boot&&offline) return <main className="auth"><State title="You're offline"><p>Reconnect to browse the clubhouse.</p>{cached&&<Link href={`/train/session/${cached.workout.id}`} className="button button-primary">Return to active workout</Link>}<button className="button" onClick={()=>window.location.reload()}>Try again</button></State></main>;
   if(!boot) return <main className="auth"><State title={error?"Could not reach the clubhouse":"Opening the clubhouse…"}>{error&&<button className="button" onClick={()=>window.location.reload()}>Try again</button>}</State></main>;
   if(invite) return <Gate><Invite token={invite} boot={boot} signedIn={reloadBoot} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});setClubId(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
   if(!profile) return <Gate><SignIn boot={boot} signedIn={reloadBoot}/></Gate>;
