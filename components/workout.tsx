@@ -14,12 +14,16 @@ type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refre
 export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Props){
   const [model,setModel]=useState<LocalWorkout|null>(initial??null),[error,setError]=useState(""),[denied,setDenied]=useState(false);
   const [busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[finishing,setFinishing]=useState(false),[conflict,setConflict]=useState<FullWorkout|null>(null);
+  const [savingLocally,setSavingLocally]=useState(false);
   const [offline,setOffline]=useState(false),[offlineReady,setOfflineReady]=useState(false),[clock,setClock]=useState(0),[title,setTitle]=useState(initial?.workout.title??""),[date,setDate]=useState(initial?.workout.local_date??"");
   const [visibility,setVisibility]=useState<Profile["sharing"]>(initial?.pending?.visibility??profile.sharing),[expanded,setExpanded]=useState("");
-  const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false);
+  const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false),localWrite=useRef(0);
   const track=useCallback((next:LocalWorkout|null)=>{current.current=next;setModel(next);},[]);
   const persist=useCallback(async(next:LocalWorkout)=>{
-    track(next);try{await local("put",id,next);}catch{setError("Local draft storage is unavailable. Keep this tab open and reconnect before finishing.");}
+    const write=++localWrite.current;
+    track(next);setSavingLocally(true);
+    try{await local("put",id,next);}catch{setError("Local draft storage is unavailable. Keep this tab open and reconnect before finishing.");}
+    finally{if(write===localWrite.current)setSavingLocally(false);}
   },[id,track]);
   const load=useCallback(async()=>{
     setError("");setDenied(false);
@@ -188,7 +192,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       {canEdit?<label className="notes">Private notes<textarea value={details.note} onChange={e=>patch({note:e.target.value})} maxLength={4000}/></label>:details.note.trim()?<div className="read-notes"><span className="eyebrow">PRIVATE NOTES</span><p>{details.note}</p></div>:null}
     </section>
     {canEdit&&<section className="card card-pad workout-footer">
-      <div><strong>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</strong><small>Work volume · {finished} logged</small>{active&&offlineReady&&<small>Offline logging ready</small>}</div>
+      <div><strong>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</strong><small>Work volume · {finished} logged</small>{active&&offlineReady&&<small aria-live="polite">{savingLocally?"Saving to this device…":"Offline logging ready"}</small>}</div>
       {editing||finishing?<div className="finish-controls"><label>Workout visibility<select value={visibility} onChange={e=>setVisibility(e.target.value as Profile["sharing"])}><option value="club">Share summary with club</option><option value="private">Only me</option></select></label>
        <p className="meta">Shared: workout title, volume, distance and records. Notes and heart rate are always private.</p><div className="actions"><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div></div>:
        <button className="button button-primary" onClick={()=>setFinishing(true)}><Icon name="check"/>Finish workout</button>}
