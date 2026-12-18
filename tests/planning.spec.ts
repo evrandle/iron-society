@@ -2,6 +2,7 @@ import { expect,test,type APIResponse } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DateTime } from "luxon";
+import pg from "pg";
 import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
 
 async function read<T>(response:Promise<APIResponse>):Promise<T>{
@@ -9,6 +10,38 @@ async function read<T>(response:Promise<APIResponse>):Promise<T>{
   expect(result.ok(),await result.text()).toBe(true);
   return await result.json() as T;
 }
+
+test("same-title previews stay bound to their placement and record the week of Start",async({request})=>{
+  await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Preview identity ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const post=(action:string,data:object)=>request.post(`/api/${action}?club=${club}`,{data});
+  const get=(id:string)=>read<FullWorkout&{performed_at:string}>(request.get(`/api/workout?club=${club}&id=${id}`));
+  const {today}=await read<Dashboard>(request.get(`/api/dashboard?club=${club}`));
+  const title="Same title";
+  const place=(load:number,due:string)=>read<{id:string}>(post("place-workout",{due,source:{name:title,exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5,load,rest:0}]}}));
+  const [first,second]=await Promise.all([place(95,today),place(135,DateTime.fromISO(today).plus({days:1}).toISODate()!)]);
+  const open=(occurrence:string)=>post("start",{occurrence,title,operation:randomUUID(),units:"imperial",deferStart:true});
+  const a=await read<{id:string}>(open(first.id));
+  const b=await read<{id:string}>(open(second.id));
+  try{
+    expect(a.id).not.toBe(b.id);
+    expect(await read(open(first.id))).toMatchObject({id:a.id});
+    expect(await get(b.id)).toMatchObject({occurrence:second.id,started_at:null,draft:{rows:[{load:135}]}});
+    const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+    await db.connect();
+    try{await db.query("update workouts set local_date=local_date-7,performed_at=performed_at-interval '7 days' where id=$1",[b.id]);}
+    finally{await db.end();}
+    const preview=await get(b.id);
+    const startedAt=new Date().toISOString();
+    await read(post("draft",{id:b.id,version:preview.version,draft:preview.draft,startedAt}));
+    expect(await get(b.id)).toMatchObject({local_date:today,performed_at:startedAt,started_at:startedAt,occurrence:second.id});
+    const blocked=await open(first.id);
+    expect(blocked.status()).toBe(409);
+    expect(await blocked.json()).toMatchObject({error:"Finish or resume your active workout first.",details:{activeWorkout:b.id}});
+  }finally{
+    await Promise.all([read(post("discard",{id:a.id})),read(post("discard",{id:b.id}))]);
+  }
+});
 
 test("Home designer saves a template and places flexible workouts with safe calendar edits",async({page,playwright,baseURL})=>{
   await page.setViewportSize({width:360,height:800});

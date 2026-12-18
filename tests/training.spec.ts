@@ -415,6 +415,7 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Start",exact:true}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+  await page.getByRole("button",{name:"Details for set 1",exact:true}).click();
   await page.getByRole("button",{name:"Duplicate set"}).click();
   await page.getByRole("button",{name:"Complete set 2",exact:true}).click();
   await expect(page.getByRole("button",{name:"Uncheck set 2",exact:true})).toBeVisible();
@@ -434,7 +435,7 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   const operation=request.postDataJSON();
   const performedNow=await workout(page.request,club,operation.id);
   expect(performedNow.started_at).toBe(operation.startedAt);
-  expect(Date.parse(performedNow.performed_at)).toBeLessThan(Date.parse(performedNow.started_at!));
+  expect(performedNow.performed_at).toBe(performedNow.started_at);
   const first=await ok(page.request.post(url.href,{data:operation}));
   expect(await ok(page.request.post(url.href,{data:operation}))).toEqual(first);
   const fresh=await browser.newContext({baseURL});

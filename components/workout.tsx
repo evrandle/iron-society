@@ -83,9 +83,9 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     setBusy(true);setError("");saving.current=true;
     try {
       const clean=sanitizeDraft(pending.draft);
-      const result=await api<{version:number;milestones:string[];started_at:string;finished_at:string}>("finish",club.id,{id,version:pending.workout.version,draft:clean,startedAt:pending.startRequestedAt,...pending.pending});
+      const result=await api<Pick<FullWorkout,"version"|"milestones"|"started_at"|"finished_at"|"local_date"|"occurrence">>("finish",club.id,{id,version:pending.workout.version,draft:clean,startedAt:pending.startRequestedAt,...pending.pending});
       const summary=summarize(clean), finished={...pending.workout,status:"completed" as const,version:result.version,
-        visibility:pending.pending.visibility,volume_g:String(summary.volume),distance_mm:String(summary.distance),started_at:result.started_at,finished_at:result.finished_at,milestones:result.milestones};
+        visibility:pending.pending.visibility,volume_g:String(summary.volume),distance_mm:String(summary.distance),started_at:result.started_at,finished_at:result.finished_at,milestones:result.milestones,local_date:result.local_date,occurrence:result.occurrence};
       track({...pending,workout:finished,draft:clean,dirty:false,startRequestedAt:undefined,pending:undefined});setFinishing(false);
       await local("delete",id).catch(()=>undefined);void refresh().catch(()=>undefined);
     } catch(e) {
@@ -104,11 +104,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       if(snapshot.draft.rows.some(row=>!row.exercise.trim()||(row.done&&completedSetError(row)))) return;
       saving.current=true;
       try {
-        const {version,started_at}=await api<{version:number;started_at:string|null}>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft),startedAt:snapshot.startRequestedAt});
+        const saved=await api<Pick<FullWorkout,"version"|"started_at"|"local_date"|"occurrence">>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft),startedAt:snapshot.startRequestedAt});
         setError("");
         const next=current.current;
-        if(next) await persist({...next,startRequestedAt:started_at?undefined:next.startRequestedAt,
-          dirty:next.draft!==snapshot.draft||(!started_at&&!!next.startRequestedAt)||!!next.pending,workout:{...next.workout,version,started_at}});
+        if(next) await persist({...next,startRequestedAt:saved.started_at?undefined:next.startRequestedAt,
+          dirty:next.draft!==snapshot.draft||(!saved.started_at&&!!next.startRequestedAt)||!!next.pending,workout:{...next.workout,...saved}});
       } catch(e) {
         if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
         if(navigator.onLine) setError((e as Error).message);

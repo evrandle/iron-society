@@ -129,7 +129,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
         join memberships host on (host.club,host.athlete)=(g.club,g.host) and host.status='active' where g.id=o.group_workout)
         or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null))
       order by o.due,o.id limit 300`,[c.id,c.athlete,start,end]),
-    db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]),
+    db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active' order by (started_at is not null) desc,performed_at desc,id limit 1",[c.id,c.athlete]),
     workoutHistory(c,null),
     db.query(`select p.id plan,coalesce(v.session_title,p.title) title,p.author,v.id,v.version,v.starts_on::text,v.weeks,v.weekdays,v.lighter_weeks,v.exercises,v.input_units,
       (e.athlete is not null) joined,coalesce(e.load_overrides_g,'{}') load_overrides_g,
