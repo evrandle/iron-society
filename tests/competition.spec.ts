@@ -33,7 +33,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     const baseline=start.minus({days:7}).toISODate()!;
     const testResult=(value:number,date:string,metric="bench-press",visibility="club")=>read<{id:string}>(post(member,"test",{metric,value,date,visibility,units:"imperial"}));
     await testResult(200,baseline);
-    const goalInput={title:"Season bench",metric:"bench-press",baseline:200,target:240,baseline_on:baseline,
+    const goalInput={title:"Season bench",metric:"bench-press",baseline:200,target:240,baseline_on:start.plus({weeks:1}).toISODate()!,
       deadline:null,horizon:"season",visibility:"club",units:"imperial"};
     const {id:goal,version}=await read<{id:string;version:number}>(post(member,"goal",goalInput));
     const rules={anchors:defaultAnchors,tests:["bench-press","5k"],events:[{name:"Opening challenge",due:next}],target:10};
@@ -69,6 +69,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     for(const session of sessions.slice(0,3))await finish(session.due,session.id);
     await finish(first);
     const benchmark=await finish(first,undefined,[{...exercises[0],name:"Bench press",load:216,reps:1}]);
+    await testResult(208,goalInput.baseline_on);
     await testResult(2000,first,"5k");
     await testResult(1900,start.plus({weeks:1}).toISODate()!,"5k");
     await testResult(200,today);
@@ -77,6 +78,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     expect(live.board[0].attendance).toEqual({completed:3,eligible:4,percent:75});
     expect(live.board[0].scores.challenges).toBe(0);
     expect(live.board[0].scores.improvement).toBeCloseTo((1000*11/205+50)/2);
+    expect(live.board[0].scores.goals).toBeCloseTo(20);
     expect(live.cards.find(card=>card.id===athlete)).toMatchObject({complete:false,coverage:1,rank:null});
     expect((await view(member)).personal.coverage).toBe(2);
     await read(change("exempt",{occurrence:sessions[3].id,on:true}));

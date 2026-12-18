@@ -33,7 +33,7 @@ async function seedSeason(client){
     [club.id,start.toISODate(),start.plus({weeks:12}).toISODate(),rules(start)]);
   const weeks=Array.from({length:12},(_,i)=>start.plus({weeks:i}).toISODate());
   await client.query(`insert into season_entries(club,season,athlete,exhibition,weeks,goals,baselines)
-    select $1,$2,g.athlete,false,$3,jsonb_agg(jsonb_build_object('id',g.id,'metric',g.metric,'protocol',g.protocol,'baseline',g.baseline,'target',g.target)),
+    select $1,$2,g.athlete,false,$3,jsonb_agg(jsonb_build_object('id',g.id,'metric',g.metric,'protocol',g.protocol,'baseline',g.baseline,'target',g.target,'baseline_on',g.baseline_on)),
       coalesce((select jsonb_build_object('bench-press',jsonb_build_object('id',o.id,'value',o.value)) from observations o
         where o.club=g.club and o.athlete=g.athlete and o.metric='bench-press' and o.protocol='estimated-v1' and o.visibility='club' and o.performed_at >= $4 and o.performed_at < $5
         order by o.value desc,o.performed_at,o.id limit 1),'{}')

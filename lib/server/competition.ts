@@ -18,7 +18,7 @@ export const rulesInput=z.object({
 });
 type Rules=z.infer<typeof rulesInput>&{version:string};
 type Season={id:string;name:string;starts:string;ends:string;state:"draft"|"open"|"locked"|"review"|"final";rules:Rules;review_at:Date|null;revision:number};
-type Goal={id:string;metric:Metric;protocol:string;baseline:number;target:number};
+type Goal={id:string;metric:Metric;protocol:string;baseline:number;target:number;baseline_on?:string};
 type Entry={athlete:string;name:string;initials:string;weeks:string[];goals:Goal[];exhibition:boolean;withdrawn:boolean};
 type Observation=Result&{athlete:string;source:string;workout:string|null};
 type Commitment={id:string;athlete:string;due:string;week:string;completed:boolean;workout:string|null;exempt:boolean};
@@ -94,7 +94,8 @@ async function standings(reader:Reader,c:ClubContext,s:Season,asOf:DateTime,fina
     const scores:Scores={improvement:mean(tests.flatMap(t=>t.improvement===null?[]:[t.improvement])),absolute:mean(tests.map(t=>t.absolute)),adherence:attendance.percent,
       goals:mean(goals.map(g=>{
         evidence.goals.push(g.id);
-        const result=best(current,g.metric,g.protocol,Math.sign(g.target-g.baseline));
+        const startAt=g.baseline_on?day(g.baseline_on,c.timezone):start;
+        const result=best(current.filter(r=>Date.parse(r.at)>=+startAt),g.metric,g.protocol,Math.sign(g.target-g.baseline));
         if(result)evidence.observations.push(result.id);
         return goalScore(g.baseline,result?.value??null,g.target);
       })),
@@ -144,7 +145,7 @@ export async function changeSeason(c:ClubContext,input:z.infer<typeof seasonActi
       if(!["open","locked"].includes(s.state)||dateOf(today)>=s.ends)return conflict("Enrollment is closed.");
       const weeks=[...new Set(input.weeks)];
       if(weeks.some(week=>week<s.starts||week>=s.ends||day(week,c.timezone).weekday!==1))throw new Problem(400,"Select season weeks starting on Monday.");
-      const {rows:goals}=await client.query<Goal>(`select id,metric,protocol,baseline::float8,target::float8 from goals where club=$1
+      const {rows:goals}=await client.query<Goal>(`select id,metric,protocol,baseline::float8,target::float8,baseline_on::text from goals where club=$1
         and athlete=$2 and id=any($3::uuid[]) and visibility='club' and not archived order by id`,[c.id,c.athlete,input.goals]);
       if(goals.length!==new Set(input.goals).size)throw new Problem(400,"Select your own active club-visible goals.");
       const exhibition=s.state==="locked"||dateOf(today)>=s.starts;
