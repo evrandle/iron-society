@@ -313,12 +313,17 @@ test("group sessions stop showing unstartable calendar slots when the host leave
       const logged=await workout(owner,club,id);
       await ok(mutation(owner,"finish",club,{id,version:logged.version,visibility:"club",operation:randomUUID(),
         draft:{...logged.draft,rows:logged.draft.rows.map(row=>({...row,done:true}))}}));
+      const {id:opened}=await ok<{id:string}>(mutation(owner,"start",club,{occurrence:unstarted.id,title,units:"imperial",operation:randomUUID(),deferStart:true}));
+      const openedWorkout=await workout(owner,club,opened);
       if(operation==="leave")await ok(mutation(host,"leave",club,{}));
       else await ok(mutation(owner,"member",club,{operation,athlete:account.actor!.id}));
       const after=await state(owner,club);
       expect(after.meetups).toHaveLength(0);
-      expect((await start(unstarted.id)).status()).toBe(404);
       expect(after.occurrences.filter(o=>o.mine)).toEqual([expect.objectContaining({id:completed.id,completed:id})]);
+      await ok(mutation(owner,"finish",club,{id:opened,version:openedWorkout.version,visibility:"club",operation:randomUUID(),
+        startedAt:new Date().toISOString(),draft:{...openedWorkout.draft,rows:openedWorkout.draft.rows.map(row=>({...row,done:true}))}}));
+      expect(await workout(owner,club,opened)).toMatchObject({occurrence:null,status:"completed"});
+      expect((await start(unstarted.id)).status()).toBe(404);
     }
   }finally{
     await Promise.all([owner.dispose(),host.dispose()]);

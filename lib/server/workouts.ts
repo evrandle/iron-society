@@ -55,12 +55,13 @@ async function scheduledOccurrence(client:PoolClient,c:ClubContext,id:string){
     and (o.group_workout is null or exists(select 1 from group_workouts g join group_rsvps r on r.group_workout=g.id
       join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
       where g.id=o.group_workout and g.workout is not null and r.athlete=o.athlete and r.attending))`,[id,c.id,c.athlete]);
-  if(!plan)throw new Problem(404,"Planned workout not found.");
   return plan;
 }
-async function startTime(client:PoolClient,c:ClubContext,row:{started_at:Date|null;occurrence:string|null},requested?:string){
+async function startTime(client:PoolClient,c:ClubContext,row:{id:string;started_at:Date|null;occurrence:string|null},requested?:string){
   if(row.started_at||!requested)return row.started_at;
-  if(row.occurrence)await scheduledOccurrence(client,c,row.occurrence);
+  if(row.occurrence&&!(await scheduledOccurrence(client,c,row.occurrence))){
+    await client.query("update workouts set occurrence=null where id=$1",[row.id]);
+  }
   return new Date(Math.min(+now(),Date.parse(requested)));
 }
 export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput>) {
@@ -79,6 +80,7 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     let name=input.title;
     if(input.occurrence) {
       const plan=await scheduledOccurrence(client,c,input.occurrence);
+      if(!plan)throw new Problem(404,"Planned workout not found.");
       if((await client.query("select 1 from workouts where occurrence=$1 and status<>'discarded'",[input.occurrence])).rowCount) throw new Problem(409,"This occurrence already has a workout.");
       rows=plan.prescription.exercises;
       mode=plan.prescription.units;
