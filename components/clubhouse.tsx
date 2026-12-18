@@ -143,7 +143,7 @@ function MeetupWorkout({data,workout}:{data:Dashboard;workout?:Meetup["workout"]
   const known=workout?.kind==="template"?data.templates.some(t=>t.id===workout.id):data.plans.some(p=>p.id===workout?.id);
   return <label>Attached workout<select name="workout" defaultValue={selected}>
     <option value="">Meetup only</option>
-    {selected&&!known&&<option value={selected} disabled>{workout?.name} (saved attachment)</option>}
+    {selected&&!known&&<option value={selected}>{workout?.name} (saved attachment)</option>}
     {data.templates.length>0&&<optgroup label="Templates">{data.templates.map(t=><option key={t.id} value={`template:${t.id}`}>{t.name}</option>)}</optgroup>}
     {data.plans.length>0&&<optgroup label="Plan sessions">{data.plans.map(p=><option key={p.id} value={`plan:${p.id}`}>{p.title} · v{p.version}</option>)}</optgroup>}
   </select></label>;

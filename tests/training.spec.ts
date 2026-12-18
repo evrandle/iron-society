@@ -318,6 +318,40 @@ test("group sessions stop showing unstartable calendar slots when the host leave
     await Promise.all([owner.dispose(),host.dispose()]);
   }
 });
+test("saving an unavailable meetup attachment keeps it unless the host chooses to detach it",async({page,playwright,baseURL})=>{
+  const owner=page.request,author=await playwright.request.newContext({baseURL});
+  try{
+    await Promise.all([auth(owner,alex),auth(author,bea)]);
+    const club=await newClub(owner);
+    await ok(accept(author,(await invite(owner,club)).token));
+    const today=(await state(owner,club)).today;
+    const due=DateTime.fromISO(today).plus({days:1}).toISODate()!;
+    const {id:template}=await ok<{id:string}>(mutation(author,"template",club,{name:"Departed author template",visibility:"club",
+      exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}]}));
+    const title="Keep the saved attachment";
+    const {id}=await ok<{id:string}>(mutation(owner,"meetup",club,{title,due,workout:{kind:"template",id:template}}));
+    await ok(mutation(author,"leave",club,{}));
+    expect((await state(owner,club)).templates.some(t=>t.id===template)).toBe(false);
+    await page.goto(`/home/club/${club}`);
+    await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
+    await page.getByRole("navigation",{name:"Primary"}).getByRole("link",{name:"Calendar"}).click();
+    if(DateTime.fromISO(today).weekday===7)await page.getByRole("button",{name:"Next week"}).click();
+    const card=page.getByRole("region",{name:title,exact:true});
+    await card.getByText("Change attached workout",{exact:true}).click();
+    const source=card.getByRole("combobox",{name:"Attached workout",exact:true});
+    await expect(source).toHaveValue(`template:${template}`);
+    const save=card.getByRole("button",{name:"Save attached workout"});
+    await save.click();
+    await expect(save).toBeEnabled();
+    expect((await state(owner,club)).meetups.find(m=>m.id===id)?.workout?.id).toBe(template);
+    await source.selectOption("");
+    await save.click();
+    await expect(card.getByText("Group workout: Departed author template",{exact:true})).toHaveCount(0);
+    expect((await state(owner,club)).meetups.find(m=>m.id===id)?.workout).toBeNull();
+  }finally{
+    await author.dispose();
+  }
+});
 test("scheduled team RSVP, privacy-safe CSV import, and account deletion",async({playwright,baseURL})=>{
   const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));
   await Promise.all([auth(owner,alex),auth(outsider,eli)]);
