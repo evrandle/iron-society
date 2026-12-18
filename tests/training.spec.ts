@@ -44,6 +44,15 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   await expect(page.getByRole("button",{name:"Accept invitation",exact:true})).toHaveCount(0);
   await page.getByRole("link",{name:"Go to the club",exact:true}).click();
   await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
+  await page.reload();
+  await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
+  const navigation=page.getByRole("navigation",{name:"Primary"});
+  await navigation.getByRole("link",{name:"Train",exact:true}).click();
+  await expect(page).toHaveURL(/\/train$/);
+  await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
+  await navigation.getByRole("link",{name:"Calendar",exact:true}).click();
+  await expect(page).toHaveURL(/\/calendar$/);
+  await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
   const revoked=await invite(owner,club);
   await ok(mutation(owner,"revoke-invite",club,{id:revoked.id}));
   expect((await accept(outsider,revoked.token)).status()).toBe(410);

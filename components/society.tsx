@@ -17,6 +17,7 @@ export default function Society(){
   const workoutId=path.match(/^\/train\/session\/([\w-]+)$/)?.[1];
   const invite=selected==="invite"?path.split("/")[2]:undefined;
   const [boot,setBoot]=useState<Bootstrap|null>(null),[clubId,setClubId]=useState(""),[snapshot,setData]=useState<{scope:string;data:Dashboard}|null>(null);
+  const [previousHomeClub,setPreviousHomeClub]=useState<string>();
   const [error,setError]=useState<Error|null>(null),[startWeek,setWeek]=useState(""),[more,setMore]=useState(false),[offline,setOffline]=useState(false);
   const [cached,setCached]=useState<LocalWorkout|null>(null);
   const [workoutRoute,setWorkoutRoute]=useState<{id:string;club?:Club;error?:string}|null>(null);
@@ -45,8 +46,12 @@ export default function Society(){
     return()=>{active=false;};
   },[actorId,workoutId,offline]);
   const sessionRoute=workoutRoute?.id===workoutId?workoutRoute:null;
-  const homeClub=path.match(/^\/home\/club\/([\w-]+)$/)?.[1];
-  const currentClub=boot?.clubs.find(item=>item.id===(homeClub??clubId))??boot?.clubs[0];
+  const homeClub=boot?.clubs.find(item=>item.id===path.match(/^\/home\/club\/([\w-]+)$/)?.[1])?.id;
+  if(homeClub!==previousHomeClub){
+    setPreviousHomeClub(homeClub);
+    if(homeClub)setClubId(homeClub);
+  }
+  const currentClub=boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
   const club=sessionRoute?.club??currentClub;
   const scope=club?.id;
   const data=snapshot?.scope===scope?snapshot?.data??null:null;
