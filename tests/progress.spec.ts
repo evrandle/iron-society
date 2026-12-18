@@ -49,10 +49,15 @@ for(const width of [360,1440]){
       await page.getByRole("button",{name:"Record a test"}).click();
       const entry=page.getByRole("region",{name:"Benchmark entry"});
       await expect(entry.getByRole("heading")).toBeFocused();
+      await entry.getByLabel("Visibility").selectOption({label:"Only me"});
+      await entry.getByLabel("Result (lb)").fill("225");
+      await entry.getByLabel("Protocol").selectOption("tested");
       await entry.getByRole("combobox",{name:"Benchmark",exact:true}).selectOption("mile");
+      await expect(entry.getByLabel("Visibility")).toHaveValue("private");
+      await expect(entry.getByLabel("Result (seconds)")).toHaveValue("");
+      await expect(entry.getByLabel("Protocol")).toHaveValue("standard");
       await entry.getByLabel("Protocol").selectOption("indoor");
       await entry.getByLabel("Result (seconds)").fill("415");
-      await entry.getByLabel("Visibility").selectOption("private");
       await capture(page,"benchmark-entry",width);
       await entry.getByRole("button",{name:"Record benchmark"}).click();
       await expect(page.getByRole("status")).toHaveText("Benchmark recorded.");
