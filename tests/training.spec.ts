@@ -320,6 +320,8 @@ test("live workout logging: blank inputs, paused rest timer, offline reconnect, 
   await page.waitForTimeout(1600);
   expect(await page.locator(".workout-strip strong").nth(2).textContent()).toBe(restAtPause);
   await page.getByRole("button",{name:"Resume"}).click();
+  await expect(page.getByRole("button",{name:"Pause"})).toBeVisible();
+  await expect(page.getByText("Offline logging ready",{exact:true})).toBeVisible();
   const context=page.context();
   await context.setOffline(true);
   await page.reload();
