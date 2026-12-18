@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/client";
-import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,planLifts,type Exercise } from "@/lib/training";
+import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,planEntryId,planLifts,previousPlanLoad,type Exercise } from "@/lib/training";
 import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
 import CsvImport from "./csv-import";
@@ -22,8 +22,10 @@ export function Train({data,club,profile,action,start}:Props){
     <section className="card card-pad"><h2>Club plans</h2>{data.plans.length?data.plans.map(plan=>{
       const latest=Math.max(...data.plans.filter(row=>row.plan===plan.plan).map(row=>row.version));
       const prior=data.plans.filter(row=>row.plan===plan.plan&&row.version<plan.version&&row.joined).sort((a,b)=>b.version-a.version)[0];
-      const loads=planLifts(plan.exercises).map(({index,name,key})=>{
-        const grams=prior?.load_overrides_g[key];
+      const lifts=planLifts(plan.exercises);
+      const loads=lifts.map(lift=>{
+        const {index,name}=lift;
+        const grams=previousPlanLoad(lift,lifts,prior);
         return {index,name,initial:typeof grams==="number"?String(personalLoadInUnits(grams,profile.units)):""};
       });
       return <details className="list-row plan-row" key={plan.id}><summary><strong>{plan.title} · v{plan.version}</strong><small>{plan.weeks} weeks · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")} {plan.joined?" · Joined":""}</small></summary><p>Starts {dayLabel(plan.starts_on)}. Publishing a new version never updates earlier occurrences automatically.</p>
@@ -86,7 +88,7 @@ function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits
   </div>)}</div>;
 }
 function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"template"|"plan";template?:Template;plan?:Plan;seed?:Exercise[];close:()=>void;today:string;profile:Profile;action:Action}){
-  const [rows,setRows]=useState<Exercise[]>(()=>template?template.exercises.map(row=>exerciseUnits(row,template.input_units,profile.units)):plan?plan.exercises.map(row=>exerciseUnits(row,plan.input_units,profile.units)):seed??defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)));
+  const [rows,setRows]=useState<Exercise[]>(()=>template?template.exercises.map(row=>exerciseUnits(row,template.input_units,profile.units)):plan?plan.exercises.map((row,index)=>({...exerciseUnits(row,plan.input_units,profile.units),entryId:row.entryId??planEntryId(plan.id,index)})):seed??defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)));
   const heading=useRevealHeading();
   const title=kind==="plan"?(plan?`Publish v${plan.version+1}`:"Publish a plan"):(template?"Edit template":"New template");
   function patch(index:number,update:Partial<Exercise>){setRows(rows.map((row,i)=>i===index?{...row,...update}:row));}
@@ -98,7 +100,7 @@ function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"
       const name=value(d,"name");
       if(kind==="template") await action("template",{id:template?.id,version:template?.version,name,visibility:value(d,"visibility"),exercises:rows});
       else await action("publish",{plan:plan?.plan,expectedVersion:plan?.version,title:name,start:value(d,"start"),weeks:Number(value(d,"weeks")),
-        weekdays:d.getAll("days").map(Number),lighter:value(d,"lighter").split(",").map(piece=>Number(piece.trim())).filter(Boolean),exercises:rows});
+        weekdays:d.getAll("days").map(Number),lighter:value(d,"lighter").split(",").map(piece=>Number(piece.trim())).filter(Boolean),exercises:rows.map(row=>({...row,entryId:row.entryId??crypto.randomUUID()}))});
       close();
     }}>
     <label>{kind==="plan"?"Plan name":"Template name"}<input name="name" required maxLength={100} defaultValue={template?.name??plan?.title}/></label>

@@ -7,6 +7,7 @@ export const uuid = z.uuid();
 export const date = z.iso.date();
 const maxSetLoad = 2000;
 export const exercises = z.array(z.object({
+  entryId: z.string().regex(/^[\da-f-]{36}(?::\d{1,2})?$/i).optional(),
   name: z.string().trim().min(1).max(100), kind: z.enum(["strength","cardio"]),
   sets: z.number().int().min(1).max(20).default(3), reps: z.number().int().min(1).max(200).default(5),
   repsMax: z.number().int().min(1).max(200).optional(), load: z.number().min(0).max(2000).optional(),
@@ -17,7 +18,10 @@ export const exercises = z.array(z.object({
   paceFraction: z.number().min(.05).max(2).optional(),
   pace: z.string().max(32).optional(), zone: z.number().int().min(1).max(5).optional(),
   source: z.string().max(200).optional()
-})).min(1).max(24);
+})).min(1).max(24).refine(rows=>{
+  const ids=rows.flatMap(row=>row.entryId?[row.entryId]:[]);
+  return new Set(ids).size===ids.length;
+},"Exercise entry IDs must be unique.");
 export const setRow = z.object({
   id: uuid, exercise: z.string().trim().min(1).max(100), kind: z.enum(["strength","cardio"]),
   type: z.enum(["work","warmup","tested"]), done: z.boolean(),
@@ -54,8 +58,17 @@ export function planLifts(rows:Exercise[]){
     if(row.kind!=="strength") return [];
     const name=slug(row.name), ordinal=(counts.get(name)??0)+1;
     counts.set(name,ordinal);
-    return [{index,name:row.name,key:ordinal===1?name:`${name}:${ordinal}`}];
+    return [{index,name:row.name,entryId:row.entryId,key:row.entryId??(ordinal===1?name:`${name}:${ordinal}`)}];
   });
+}
+export const planEntryId=(version:string,index:number)=>`${version}:${index}`;
+export function previousPlanLoad(lift:ReturnType<typeof planLifts>[number],lifts:ReturnType<typeof planLifts>,prior?:{id:string;exercises:Exercise[];load_overrides_g:Record<string,number>}){
+  if(!prior)return;
+  const old=planLifts(prior.exercises);
+  const names=old.filter(row=>slug(row.name)===slug(lift.name));
+  const match=lift.entryId?old.find(row=>(row.entryId??planEntryId(prior.id,row.index))===lift.entryId):
+    names.length===1&&lifts.filter(row=>slug(row.name)===slug(lift.name)).length===1?names[0]:undefined;
+  return match&&prior.load_overrides_g[match.key];
 }
 const liftAliases:Record<string,string>={"strict-overhead-press":"overhead-press","strict-pull-ups":"strict-pull-up","consecutive-push-ups":"push-up"};
 export const liftMetric=(name:string)=>{const key=slug(name);return Object.hasOwn(liftAliases,key)?liftAliases[key]:key;};

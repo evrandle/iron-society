@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
-import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, sharing, slug, uuid, type Exercise } from "../training";
+import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, previousPlanLoad, sharing, slug, uuid, type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -59,16 +59,17 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
       join memberships m on m.club=p.club and m.athlete=p.author and m.status='active'
       where v.id=$1 and v.club=$2`,[id,c.id]);
     if(!plan) throw new Problem(404,"Plan version not found.");
-    const {rows:[prior]}=await client.query<{version:number;load_overrides_g:Record<string,number>}>(`select v.version,e.load_overrides_g from enrollments e join plan_versions v on v.id=e.plan_version
+    const {rows:[prior]}=await client.query<{id:string;version:number;exercises:Exercise[];load_overrides_g:Record<string,number>}>(`select v.id,v.version,v.exercises,e.load_overrides_g from enrollments e join plan_versions v on v.id=e.plan_version
       where e.athlete=$1 and v.plan=$2 order by v.version desc limit 1`,[c.athlete,plan.plan]);
     const upgrading=!!prior&&prior.version<plan.version;
     if((prior&&prior.version>plan.version)||upgrading&&!replaceFuture) throw new Problem(409,"Review the changes and confirm replacing future occurrences.");
     const lifts=planLifts(plan.exercises as Exercise[]);
     const keysByIndex=new Map(lifts.map(({index,key})=>[index,key]));
-    const personalLoads=Object.fromEntries(lifts.flatMap(({name,index,key})=>{
+    const personalLoads=Object.fromEntries(lifts.flatMap(lift=>{
+      const {name,index,key}=lift;
       const slugKey=slug(name);
       const override=Object.hasOwn(overrides,index)?overrides[index]:Object.hasOwn(overrides,slugKey)?overrides[slugKey]:undefined;
-      const grams=override===undefined?prior?.load_overrides_g[key]:override===null?undefined:toGrams(override,mode);
+      const grams=override===undefined?previousPlanLoad(lift,lifts,prior):override===null?undefined:toGrams(override,mode);
       return typeof grams==="number"?[[key,grams]]:[];
     }));
     const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version,load_overrides_g) values($1,$2,$3,$4) on conflict do nothing",[c.id,c.athlete,id,JSON.stringify(personalLoads)]);
