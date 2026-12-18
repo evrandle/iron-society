@@ -29,6 +29,24 @@ To automate in-app delivery, set a long random `IRON_COACH_JOB_TOKEN` and have y
 
 **Ask Iron Society** offers typed, date-filtered questions rather than an open chat: club bench change, personal Friday adherence, personal block comparisons and hypothetical benchmark standings. **Plan builder** makes a one-week editable draft with a hybrid or ski-prep option. It checks availability, strength recovery, session length and overlaps; it adds nothing to Calendar without explicit approval.
 
+## Connected training
+
+Open **Connections** (in **More** on mobile). The web app works without providers. Strava supports workout summaries for run, walk, hike, ride, ski, row and swim using its limited `activity:read` scope; Apple Health workout summaries come from the separately built [iOS companion](ios/README.md). Neither makes workouts visible to the club or sends them to an AI provider. Unsupported providers can use the existing CSV importer. For cross-source duplicate review include a `started_at` ISO timestamp with time zone in the CSV. A match requires the same athlete and sport, starts within two minutes and duration within 5%. **Merge** keeps the manual/CSV workout and hides the connected copy; **Keep separate** and **Undo** are also available.
+
+### Configure Strava
+
+1. Register an app and HTTPS callback `/api/strava-callback` in [Strava API settings](https://www.strava.com/settings/api). Add the callback URL and credentials from `.env.example` to the server environment. Generate a separate 32-byte encryption key (e.g. `openssl rand -hex 32`) and store it securely; losing it requires reconnecting. Strava documents code exchange with a client secret and state, but does not document server-side PKCE support.
+2. Create the provider subscription using the [Strava webhook instructions](https://developers.strava.com/docs/webhooks/). Use HTTPS callback `/api/strava-hook/<IRON_STRAVA_HOOK_SECRET>` with a strong random unguessable path segment and a **different** verification token; configure the returned subscription ID. Avoid recording the webhook path in access logs. Strava documents no payload signature; accepted webhooks are only queued hints, and the authenticated API is the source of truth. The worker verifies removals against the authenticated API before deleting workouts.
+3. Have a private scheduler send an authenticated `POST /api/connection-job` with `Authorization: Bearer …` using `IRON_CONNECTION_JOB_TOKEN`. Start with a five-minute interval. Each connection reconciles hourly, starting with the most recent 30 days. Overlapping refreshes and replays are idempotent; rate-limit responses back off. A first window that exceeds the five-page safety cap is reported as partial. **Disconnect** clears local credentials; **Revoke and remove provider data** revokes active Strava OAuth access and purges imports; reauthorize before revoking at Strava from this app if you already disconnected, or revoke directly in Strava settings.
+
+| Provider | Current status | What remains |
+|---|---|---|
+| Strava | Adapter verified against a local provider fixture | Real OAuth app, webhook subscription, athlete-capacity review and live verification. No detailed splits or health streams. See [authentication](https://developers.strava.com/docs/authentication/), [rate limits](https://developers.strava.com/docs/rate-limits/) and [API agreement](https://www.strava.com/legal/api). |
+| Garmin | Blocked; no live connector | [Developer program](https://developer.garmin.com/gc-developer-program/overview/) access, applicable data rights and testing. |
+| WHOOP | Blocked; no live connector | [Developer app and sandbox credentials](https://developer.whoop.com/docs/developing/oauth/) and [review](https://developer.whoop.com/docs/developing/app-approval/) for broader access. |
+| Oura | Blocked; no live connector | [OAuth app and scope approval](https://cloud.ouraring.com/v2/docs) and testing. |
+| Apple Health | Pairing and import API verified against synthetic payloads; native source supplied | macOS/Xcode signing, an entitled iPhone and hardware verification; the widget deliberately contains no health or club data. |
+
 ## Five-minute walkthrough
 
 1. As Alex, open Home and start today's strength session. Check off a set; open Calendar and use **Resume workout** to return to your draft.

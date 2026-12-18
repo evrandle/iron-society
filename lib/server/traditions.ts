@@ -334,7 +334,7 @@ export async function clubTraditions(c:ClubContext){
 export const shareInput=z.object({title:z.boolean(),distance:z.boolean()}).refine(input=>input.title||input.distance);
 export async function shareWorkoutCard(c:ClubContext,id:string,fields:z.infer<typeof shareInput>){
   const {rows:[w]}=await db.query<{title:string;distance:number}>(`select title,distance_mm::float8 distance from workouts
-    where id=$1 and club=$2 and athlete=$3 and status='completed'`,[id,c.id,c.athlete]);
+    where id=$1 and club=$2 and athlete=$3 and status='completed' and private_provider is null`,[id,c.id,c.athlete]);
   if(!w)throw new Problem(404,"Only the workout owner can create its share card.");
   return {...(fields.title?{title:w.title}:{}),...(fields.distance?{distance:miles(w.distance)}:{})};
 }

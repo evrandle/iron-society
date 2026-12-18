@@ -9,7 +9,7 @@ export default function CsvImport({action,onImported}:{action:Action;onImported:
   const [result,setResult]=useState<CsvResult|null>(null),[error,setError]=useState("");
   async function preview(data:CsvInput){setResult(await action<CsvResult>("csv-preview",data));}
   return <details className="card card-pad"><summary>Import historical workouts from CSV</summary>
-    <p className="meta">Rows sharing a date, title and unit system become one private workout. Invalid workouts and exact repeats of earlier imports are skipped.</p>
+    <p className="meta">Rows sharing a date, start time, title and unit system become one private workout. For cross-source duplicate review, include an optional started_at column with an ISO timestamp and time zone.</p>
     <a className="button" download="iron-society-training.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(csvTemplate)}`}>Download CSV template</a>
     <label className="notes">Workout CSV<input type="file" accept=".csv,text/csv" onChange={async e=>{
       const file=e.target.files?.[0];setError("");setResult(null);setInput(null);if(!file)return;
@@ -21,7 +21,7 @@ export default function CsvImport({action,onImported}:{action:Action;onImported:
       } catch(err){setError((err as Error).message);}
     }}/></label>
     {input&&<Form label="Preview import" submit={()=>preview(input)}><fieldset><legend>Column mapping</legend><div className="form-grid">
-      {importFields.map(field=><label key={field}>{field}<select value={input.mapping[field]??""} onChange={e=>{setResult(null);setInput({...input,mapping:{...input.mapping,[field]:e.target.value===""?null:Number(e.target.value)}});}}><option value="">Not mapped</option>{headers.map((header,i)=><option key={i} value={i}>{header||`Column ${i+1}`}</option>)}</select></label>)}
+      {[...importFields,"started_at" as const].map(field=><label key={field}>{field}<select value={input.mapping[field]??""} onChange={e=>{setResult(null);setInput({...input,mapping:{...input.mapping,[field]:e.target.value===""?null:Number(e.target.value)}});}}><option value="">Not mapped</option>{headers.map((header,i)=><option key={i} value={i}>{header||`Column ${i+1}`}</option>)}</select></label>)}
     </div></fieldset></Form>}
     {result&&<><h3>Import preview</h3><ul>{result.workouts.map((workout,i)=><li key={i}>{workout.date} · {workout.title} · {workout.sets} sets / segments{workout.duplicate?" · duplicate":""}</li>)}
       {result.errors.map(err=><li key={err.line}>Row {err.line}: {err.error}</li>)}</ul>{result.imported!==undefined?<p role="status">Imported {result.imported} private workouts.</p>:

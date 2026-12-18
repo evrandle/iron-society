@@ -16,11 +16,18 @@ import { annualRecap,changePhoto,photoAction,photoInput,photoPixels,photoSize,pr
 import { timingSafeEqual } from "node:crypto";
 import { askCoaching,askInput,coaching,coachingEvidence,coachingFeedback,coachingPrefs,evidenceInput,publishDigest,rateDigest,reportWeek,runDigestJobs,setCoachingPrefs } from "@/lib/server/coaching";
 import { approvalInput,approveCoachingPlan,builderInput,previewCoachingPlan } from "@/lib/server/coaching-plan";
+import { beginStrava,changeConnection,completeStrava,connectionAction,connections,createConnectionState,healthInput,pairHealth,pairingInput,queueStrava,reviewActivity,reviewInput,runConnectionJobs,stravaCallback,syncHealth } from "@/lib/server/connections";
+import { stravaEvent } from "@/lib/server/strava";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
 const email=z.email().max(254).transform(value=>value.toLowerCase());
 const inviteToken=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const equal=(supplied:string,expected:string|undefined)=>{
+  if(!expected)return false;
+  const a=Buffer.from(supplied),b=Buffer.from(expected);
+  return a.length===b.length&&timingSafeEqual(a,b);
+};
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
 const exerciseIntegerFields=new Map([["sets","Sets or repeats"],["reps","Minimum reps"],["repsMax","Maximum reps"],["rest","Rest seconds"]]);
 function validationMessage(issue:z.core.$ZodIssue) {
@@ -36,16 +43,16 @@ function validationMessage(issue:z.core.$ZodIssue) {
 }
 export async function GET(request:NextRequest) { return run(request); }
 export async function POST(request:NextRequest) { return run(request); }
-async function photoBody(request:NextRequest){
+async function boundedJSON(request:NextRequest,limit:number,limitMessage:string){
   const reader=request.body?.getReader();
-  if(!reader)throw new Problem(400,"An image is required.");
+  if(!reader)throw new Problem(400,"A JSON body is required.");
   const chunks:Uint8Array[]=[];
   let bytes=0;
   while(true){
     const {done,value}=await reader.read();
     if(done)break;
     bytes+=value.length;
-    if(bytes>Math.ceil(photoSize/3)*4+4096){await reader.cancel();throw new Problem(413,"Photos must be 4 MB or smaller.");}
+    if(bytes>limit){await reader.cancel();throw new Problem(413,limitMessage);}
     chunks.push(value);
   }
   try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}
@@ -57,18 +64,30 @@ async function run(request:NextRequest) {
     const session=request.cookies.get(cookie)?.value;
     const query=request.nextUrl.searchParams;
     const post=request.method==="POST";
-    if(post&&action==="coaching-job"){
-      const secret=process.env.IRON_COACH_JOB_TOKEN;
-      const supplied=Buffer.from(request.headers.get("authorization")??"");
-      const expected=Buffer.from(`Bearer ${secret??""}`);
-      if(!secret||supplied.length!==expected.length||!timingSafeEqual(supplied,expected))throw new Problem(401,"Job authorization required.");
-      return reply(await runDigestJobs());
+    if(post&&(action==="coaching-job"||action==="connection-job")){
+      const secret=action==="coaching-job"?process.env.IRON_COACH_JOB_TOKEN:process.env.IRON_CONNECTION_JOB_TOKEN;
+      if(!secret||!equal(request.headers.get("authorization")??"",`Bearer ${secret}`))throw new Problem(401,"Job authorization required.");
+      return reply(await (action==="coaching-job"?runDigestJobs():runConnectionJobs()));
+    }
+    if(action.startsWith("strava-hook/")){
+      if(!equal(action.slice(12),process.env.IRON_STRAVA_HOOK_SECRET))throw new Problem(404,"Webhook not found.");
+      if(!post){
+        if(query.get("hub.mode")!=="subscribe"||!equal(query.get("hub.verify_token")??"",process.env.IRON_STRAVA_VERIFY_TOKEN))
+          throw new Problem(403,"Webhook verification failed.");
+        return reply({"hub.challenge":z.string().min(1).max(200).parse(query.get("hub.challenge"))});
+      }
+      return reply(await queueStrava(stravaEvent.parse(await boundedJSON(request,8192,"Webhook is too large."))));
     }
     if(post) {
       const origin=request.headers.get("origin");
       if(origin && new URL(origin).host!==(request.headers.get("host")??request.nextUrl.host)) throw new Problem(403,"Invalid request origin.");
       if(!request.headers.get("content-type")?.startsWith("application/json")) throw new Problem(415,"JSON is required.");
     }
+    if(post&&action==="health-sync"){
+      const key=request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1]??"";
+      return reply(await syncHealth(key,healthInput.parse(await boundedJSON(request,65536,"Health sync batch is too large."))));
+    }
+    if(post&&action==="health-pair")return reply(await pairHealth(pairingInput.parse(await boundedJSON(request,1024,"Pairing request is too large.")).code));
     const body=post&&action!=="upload-photo" ? await request.json().catch(()=>{throw new Problem(400,"Invalid JSON.");}) : null;
     if(!post && action==="invite") {
       const invite=inviteToken.safeParse(query.get("token"));
@@ -97,6 +116,12 @@ async function run(request:NextRequest) {
         clubs:actor?await clubsFor(actor.id):[]});
     }
     if(!actor) throw new Problem(401,"Sign in to continue.");
+    if(!post&&action==="strava-callback"){
+      const result=await completeStrava(actor.id,stravaCallback.parse(Object.fromEntries(query)));
+      const response=NextResponse.redirect(new URL(`/connections?strava=${result.status}`,request.url),303);
+      response.headers.set("Referrer-Policy","no-referrer");response.headers.set("Cache-Control","no-store");
+      return response;
+    }
     if(post && action==="accept-invite") return reply(await acceptInvite(actor.id,actor.email,inviteToken.parse(body.token)));
     if(post && action==="create-club") return reply(await createClub(actor.id,clubInput.parse(body)));
     if(post && action==="profile") { await updateProfile(actor.id,profileInput.parse(body)); return reply({saved:true}); }
@@ -121,6 +146,7 @@ async function run(request:NextRequest) {
       if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
       if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
       if(action==="coaching") return reply(await coaching(c,date.optional().parse(query.get("week")??undefined)));
+      if(action==="connections") return reply(await connections(c));
       if(action==="coaching-evidence") return reply(await coachingEvidence(c,evidenceInput.parse(Object.fromEntries(query))));
       if(action==="traditions") return reply(await clubTraditions(c));
       if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
@@ -136,6 +162,16 @@ async function run(request:NextRequest) {
       }
     } else {
       switch(action) {
+        case "strava-connect":
+          await throttle(`connection:${actor.id}`,20,3600000);
+          return reply(await beginStrava(c));
+        case "connection-action":
+          await throttle(`connection:${actor.id}`,20,3600000);
+          return reply(await changeConnection(c,connectionAction.parse(body)));
+        case "apple-pair-code":
+          await throttle(`connection:${actor.id}`,20,3600000);
+          return reply({code:await createConnectionState(c,"apple-health")});
+        case "activity-review": return reply(await reviewActivity(c,reviewInput.parse(body)));
         case "coaching-preferences": return reply(await setCoachingPrefs(c,coachingPrefs.parse(body)));
         case "coaching-feedback": return reply(await rateDigest(c,coachingFeedback.parse(body)));
         case "coaching-publish":
@@ -156,7 +192,7 @@ async function run(request:NextRequest) {
         case "club-event-action": return reply(await changeClubEvent(c,eventsAction.parse(body)));
         case "workout-share-card": return reply(await shareWorkoutCard(c,uuid.parse(body.id),shareInput.parse(body)));
         case "recap-share-card": return reply(await recapShareCard(c,recapShare.parse(body)));
-        case "upload-photo": await throttle(`photo:${actor.id}`,12,3600000);return reply(await uploadPhoto(c,photoInput.parse(await photoBody(request))),201);
+        case "upload-photo": await throttle(`photo:${actor.id}`,12,3600000);return reply(await uploadPhoto(c,photoInput.parse(await boundedJSON(request,Math.ceil(photoSize/3)*4+4096,"Photos must be 4 MB or smaller."))),201);
         case "change-photo": return reply(await changePhoto(c,photoAction.parse(body)));
         case "revoke-invite": await revokeInvite(c,uuid.parse(body.id)); break;
         case "member": await manageMember(c,membershipInput.parse(body)); break;

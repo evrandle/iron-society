@@ -1,0 +1,43 @@
+name: IronSociety
+options:
+  bundleIdPrefix: com.ironsociety
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  IronSociety:
+    type: application
+    platform: iOS
+    sources: [Companion, Shared]
+    dependencies:
+      - target: IronSocietyWidget
+        embed: true
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.ironsociety.companion
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSHealthShareUsageDescription: Import supported workout summaries into your private Iron Society history when you choose to sync.
+        INFOPLIST_KEY_NSHealthUpdateUsageDescription: Iron Society does not write Health data.
+    entitlements:
+      path: Companion/IronSociety.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.security.application-groups: [group.com.ironsociety.companion]
+  IronSocietyWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.ironsociety.companion.widget
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Iron Society
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/IronSocietyWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.ironsociety.companion]
