@@ -22,11 +22,20 @@ for(const width of [360,1440]){
       const db=new pg.Pool({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
       try{
         const hash=createHash("sha256").update(email+":"+code).digest("hex");
-        await db.query("insert into email_codes(email,digest,expires_at) values($1,$2,$3)",[email,hash,new Date(Date.now()+60000)]);
-        expect((await owner.request.post("/api/verify",{data:{email,code}})).ok()).toBe(true);
+        const signInFounder=async()=>{
+          await db.query("insert into email_codes(email,digest,expires_at) values($1,$2,$3)",[email,hash,new Date(Date.now()+60000)]);
+          expect((await owner.request.post("/api/verify",{data:{email,code}})).ok()).toBe(true);
+        };
+        await signInFounder();
         await owner.goto("/home");
         await expect(heading(owner,"Make yourself at home.")).toBeVisible();
-        await expect(button(owner,"Sign out")).toBeVisible();
+        await button(owner,"Sign out").click();
+        await expect(button(owner,"Send sign-in code")).toBeVisible();
+        await expect(owner).toHaveURL(/\/home$/);
+        expect((await bootstrap(owner)).actor).toBeNull();
+        await signInFounder();
+        await owner.reload();
+        await expect(heading(owner,"Make yourself at home.")).toBeVisible();
         await owner.getByLabel("Display name").fill("Granite Founder");
         await owner.getByLabel("Training units").selectOption("metric");
         await owner.getByLabel("Timezone").fill("Europe/London");

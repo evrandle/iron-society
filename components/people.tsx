@@ -25,7 +25,7 @@ export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete
       <button className="button" onClick={()=>void signOut().catch(e=>setError(e.message))}>Sign out</button>
       {club.role!=="owner"&&<button className="button danger" onClick={()=>{if(confirm("Leave this club? You'll lose access to the club's training and activity."))void action?.("leave",{}).then(onLeave).catch(e=>setError(e.message));}}>Leave club</button>}
     </div>{club.role==="owner"&&<p className="meta">To leave this club, first transfer ownership in the <Link href="/club">Clubhouse</Link>.</p>}{error&&<p role="alert" className="error">{error}</p>}</section>}
-    {!club&&<Form label="Sign out" submit={signOut}/>}
+    {!club&&<Form label="Sign out" submit={()=>signOut()}/>}
     {onDelete&&<details className="card card-pad"><summary>Delete my account</summary>
       <p>Deletion removes personal training, goals and activity, revokes sign-ins, and removes you from clubs. Transfer ownership first. Club plans others already use may be preserved as history.</p>
       <Form label="Permanently delete my account" submit={d=>value(d,"confirmation")==="DELETE"?onDelete():Promise.reject(new Error("Type DELETE to confirm."))}>
@@ -70,10 +70,13 @@ function display(item:{metric:string;value:string},units:string){
 }
 export function Progress({data,profile,action}:{data:Dashboard;profile:Profile;action:Action}){
   const [metric,setMetric]=useState<Metric>("bench-press"),[overlay,setOverlay]=useState(""),[range,setRange]=useState("90"),[mode,setMode]=useState(""),[goal,setGoal]=useState<Goal|null>(null);
+  const [protocolOverride,setProtocolOverride]=useState("");
   const standard=standards[metric], direction=standard.direction;
-  const own=data.observations.filter(item=>item.athlete===profile.id&&item.metric===metric&&item.protocol===standard.protocol);
+  const protocolOptions=[standard.protocol,...(standard.type==="load"?["tested-v1"]:standard.protocol==="measured-outdoor-v1"?["measured-indoor-v1"]:[])];
+  const protocol=protocolOptions.includes(protocolOverride)?protocolOverride:standard.protocol;
+  const own=data.observations.filter(item=>item.athlete===profile.id&&item.metric===metric&&item.protocol===protocol);
   const cutoff=Date.parse(data.today)-Number(range)*86400000;
-  const series=data.observations.filter(item=>item.metric===metric&&item.protocol===standard.protocol&&(item.athlete===profile.id||item.athlete===overlay)&&(range==="all"||Date.parse(item.performed_at)>=cutoff)).sort((a,b)=>Date.parse(a.performed_at)-Date.parse(b.performed_at));
+  const series=data.observations.filter(item=>item.metric===metric&&item.protocol===protocol&&(item.athlete===profile.id||item.athlete===overlay)&&(range==="all"||Date.parse(item.performed_at)>=cutoff)).sort((a,b)=>Date.parse(a.performed_at)-Date.parse(b.performed_at));
   const best=(items:Observation[])=>[...items].sort((a,b)=>direction*(Number(b.value)-Number(a.value)))[0];
   const last=own[0], ninety=best(own.filter(item=>Date.parse(item.performed_at)>=Date.parse(data.today)-90*86400000)), lifetime=best(own);
   const values=series.map(item=>Number(item.value)), dates=series.map(item=>Date.parse(item.performed_at));
@@ -82,7 +85,8 @@ export function Progress({data,profile,action}:{data:Dashboard;profile:Profile;a
   const ownGoals=data.goals.filter(g=>g.athlete===profile.id);
   return <><Header kicker="THE LONG GAME" title="Progress" description="See what's changing, set a target, and compare like for like."/>
     <section className="card card-pad"><div className="section-line"><h2>Benchmark history</h2><button className="button button-primary" onClick={()=>setMode("test")}><Icon name="plus"/>Record a test</button></div>
-    <div className="form-grid"><label>Benchmark<select value={metric} onChange={e=>setMetric(e.target.value as Metric)}>{Object.entries(standards).map(([id,s])=><option key={id} value={id}>{s.name}</option>)}</select></label>
+    <div className="form-grid"><label>Benchmark<select value={metric} onChange={e=>{setMetric(e.target.value as Metric);setProtocolOverride("");}}>{Object.entries(standards).map(([id,s])=><option key={id} value={id}>{s.name}</option>)}</select></label>
+    {protocolOptions.length>1&&<label>History protocol<select value={protocol} onChange={e=>setProtocolOverride(e.target.value)}>{protocolOptions.map(p=><option key={p} value={p}>{p==="tested-v1"?"Tested single":p==="measured-indoor-v1"?"Measured indoor":p}</option>)}</select></label>}
     <label>History range<select value={range} onChange={e=>setRange(e.target.value)}><option value="7">Week</option><option value="30">Month</option><option value="90">Quarter</option><option value="365">Year</option><option value="all">Lifetime</option></select></label>
     <label>Compare with a friend<select value={overlay} onChange={e=>setOverlay(e.target.value)}><option value="">Just me</option>{data.members.filter(m=>m.id!==profile.id).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label></div>
     <div className="stat-grid mini">{[[ninety,"90-day best"],[lifetime,"All-time best"],[last,"Last result"]].map(([item,label])=><div className="stat" key={String(label)}><strong>{typeof item==="object"?display(item,profile.units):"—"}</strong><span>{String(label)}</span></div>)}</div>

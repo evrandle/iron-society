@@ -1,7 +1,7 @@
 import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
 import pg from "pg";
 import { createHash,randomUUID } from "node:crypto";
-import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
+import type { Bootstrap,Dashboard,FullWorkout,WorkoutHistory } from "../lib/view";
 import type { Draft } from "../lib/training";
 import { autoMapping,csvTemplate,parseCSV } from "../lib/csv";
 
@@ -17,7 +17,7 @@ async function ok<T=unknown>(response:Promise<APIResponse>):Promise<T>{
 }
 const mutation=(caller:APIRequestContext,action:string,club:string,data:object)=>caller.post(`/api/${action}?club=${club}`,{data});
 const state=(caller:APIRequestContext,club:string)=>ok<Dashboard>(caller.get(`/api/dashboard?club=${club}`));
-const workout=(caller:APIRequestContext,club:string,id:string)=>ok<FullWorkout>(caller.get(`/api/workout?club=${club}&id=${id}`));
+const workout=(caller:APIRequestContext,club:string,id:string)=>ok<FullWorkout&{performed_at:string}>(caller.get(`/api/workout?club=${club}&id=${id}`));
 async function newClub(caller:APIRequestContext){
   return (await ok<{id:string}>(caller.post("/api/create-club",{data:{name:`Test Club ${randomUUID().slice(0,8)}`,timezone:"America/Los_Angeles"}}))).id;
 }
@@ -65,6 +65,9 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   type Schedule={id:string;due:string;prescription:{exercises:{load:number}[]}}[];
   const enrolled=await Promise.all([owner,member].map(client=>ok<Schedule>(mutation(client,"join-plan",club,{id:version.id}))));
   expect(enrolled.map(list=>list[0].prescription.exercises[0].load)).toEqual([205,170]);
+  const repeated=await ok<{id:string}>(mutation(owner,"publish",club,{...input,title:"Top set and back-offs",exercises:[exercises[0],{...exercises[0],reps:8}]}));
+  const [prescribed]=await ok<Schedule>(mutation(owner,"join-plan",club,{id:repeated.id,overrides:{"0":230,"1":175}}));
+  expect(prescribed.prescription.exercises.map(row=>row.load)).toEqual([230,175]);
   const original=enrolled[0][0],memberToday=enrolled[1][0];
   await ok(mutation(owner,"move",club,{id:original.id,version:1,due:enrolled[0][1].due,allowOverlap:true}));
   const [o,m]=await Promise.all([state(owner,club),state(member,club)]);
@@ -72,7 +75,7 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   expect(o.occurrences.find(x=>x.id===original.id)?.due).toBe(enrolled[0][1].due);
   expect(m.occurrences.find(x=>x.id===memberToday.id)?.due).toBe(today);
   expect(m.occurrences.find(x=>x.id===original.id)?.prescription).toBeNull();
-  const updated=await ok<{version:number}>(mutation(owner,"publish",club,{...input,plan:o.plans[0].plan,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
+  const updated=await ok<{version:number}>(mutation(owner,"publish",club,{...input,plan:o.plans.find(p=>p.id===version.id)!.plan,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
   expect(updated.version).toBe(2);
   expect((await state(owner,club)).occurrences.find(x=>x.id===original.id)?.prescription?.exercises[0].reps).toBe(5);
   const started=await ok<{id:string}>(mutation(member,"start",club,{occurrence:memberToday.id,title:"Shared 4×5",units:"imperial",operation:randomUUID()}));
@@ -87,8 +90,9 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   expect(sharing.observations.some(x=>x.athlete===b.actor!.id&&Math.abs(+x.value/453.59237-262.5)<.001)).toBe(true);
   expect(sharing.activity.items.filter(x=>x.id===started.id)).toHaveLength(1);
   expect(JSON.stringify(sharing)).not.toContain("PRIVATE NOTE");
-  const lift=async(load:number,visibility:string,version:number)=>await ok<{version:number}>(mutation(member,"edit",club,{id:started.id,version,operation:randomUUID(),title:"Shared 4×5",visibility,draft:{...performed,rows:performed.rows.map((s,i)=>({...s,load:i===3?135:load}))}}));
+  const lift=async(load:number,visibility:string,version:number)=>await ok<{version:number}>(mutation(member,"edit",club,{id:started.id,version,operation:randomUUID(),title:"Shared 4×5",date:fresh.local_date,visibility,draft:{...performed,rows:performed.rows.map((s,i)=>({...s,load:i===3?135:load}))}}));
   const strong=await lift(275,"club",saved.version);
+  expect((await workout(member,club,started.id)).performed_at).toBe(fresh.performed_at);
   const friend=await state(owner,club);
   expect(friend.records.find(x=>x.metric==="bench-press")?.athlete).toBe(b.actor!.id);
   expect(friend.activity.items.find(x=>x.id===started.id)?.prs).toContain("bench-press");
@@ -177,6 +181,8 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   const url=new URL(request.url());
   const club=url.searchParams.get("club")!;
   const operation=request.postDataJSON();
+  const performedNow=await workout(page.request,club,operation.id);
+  expect(performedNow.performed_at).toBe(performedNow.started_at);
   const first=await ok(page.request.post(url.href,{data:operation}));
   expect(await ok(page.request.post(url.href,{data:operation}))).toEqual(first);
   const fresh=await browser.newContext({baseURL});
@@ -186,4 +192,86 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   expect(stored.observations.filter(item=>item.workout===operation.id)).toHaveLength(1);
   expect(stored.activity.items.filter(item=>item.id===operation.id)).toHaveLength(1);
   await fresh.close();
+});
+
+test("unsynced Finish survives cancelled sign-out and can correct a conflicting completion",async({page,browser,baseURL})=>{
+  const second=await browser.newContext({baseURL});
+  const actor=await auth(second.request,"frankie@iron.example");
+  const club=actor.clubs.find(c=>c.name==="Empty Club")!.id;
+  const started=await ok<{id:string}>(mutation(second.request,"start",club,{title:"Two-device conflict",units:"imperial",operation:randomUUID(),
+    exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
+  await auth(page.request,"frankie@iron.example");
+  await page.goto(`/train/session/${started.id}`);
+  await expect(page.getByText("Offline logging ready")).toBeVisible();
+  await page.context().setOffline(true);
+  await page.getByLabel("Load (lb)").fill("135");
+  await page.getByLabel("Private notes").fill("Offline note");
+  await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+  await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm Finish"}).click();
+  await expect(page.getByRole("heading",{name:"Finish queued"})).toBeVisible();
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Settings",exact:true}).click();
+  await page.context().setOffline(false);
+  const warning=page.waitForEvent("dialog");
+  const signingOut=page.getByRole("button",{name:"Sign out",exact:true}).click();
+  const dialog=await warning;
+  expect(dialog.message()).toContain("have not synced");
+  await dialog.dismiss();
+  await signingOut;
+  const server=await workout(second.request,club,started.id);
+  await ok(mutation(second.request,"finish",club,{id:started.id,version:server.version,draft:{...server.draft,note:"Server note",rows:server.draft.rows.map(s=>({...s,done:true}))},
+    operation:randomUUID(),visibility:"club"}));
+  await page.goto(`/train/session/${started.id}`);
+  await expect(page.getByRole("heading",{name:"Draft conflict"})).toBeVisible();
+  await page.getByRole("button",{name:"Review local sets as a correction"}).click();
+  await expect(page.getByLabel("Load (lb)")).toHaveValue("135");
+  await expect(page.getByLabel("Private notes")).toHaveValue("Server note");
+  await page.getByRole("button",{name:"Save changes"}).click();
+  await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+  const corrected=await workout(second.request,club,started.id);
+  expect(corrected.draft.rows[0].load).toBe(135);
+  expect(corrected.draft.note).toBe("Server note");
+  await second.close();
+});
+
+test("Progress separates tested singles from estimated history",async({page})=>{
+  const state=await auth(page.request,alex);
+  const club=state.clubs.find(c=>c.name==="Foundry Athletics")!.id;
+  const today=(await ok<Dashboard>(page.request.get(`/api/dashboard?club=${club}`))).today;
+  await ok(mutation(page.request,"test",club,{metric:"bench-press",value:224.5,units:"imperial",date:today,visibility:"private",mode:"tested"}));
+  await page.goto("/progress");
+  await expect(page.getByRole("heading",{name:"Benchmark history"})).toBeVisible();
+  await page.getByLabel("History protocol").selectOption("tested-v1");
+  await page.getByText("Show results table").click();
+  await expect(page.getByRole("cell",{name:"224.5 lb",exact:true}).first()).toBeVisible();
+});
+
+test("Train loads older private imports without duplicates or crossing athlete scope",async({page,playwright,baseURL})=>{
+  await auth(page.request,alex);
+  const club=await newClub(page.request);
+  const other=await playwright.request.newContext({baseURL});
+  await auth(other,bea);
+  await ok(accept(other,(await invite(page.request,club)).token));
+  const header=csvTemplate.split("\n")[0];
+  const csv=[header,"2025-01-01,Oldest effort,Run,cardio,mi,,,3,1800,work",
+    ...Array.from({length:34},(_,i)=>`2025-01-02,Import ${i},Run,cardio,mi,,,3,1800,work`)].join("\n");
+  expect((await ok<{imported:number}>(mutation(page.request,"csv-import",club,{csv,mapping:autoMapping(parseCSV(csv)[0])}))).imported).toBe(35);
+  const first=await ok<WorkoutHistory>(page.request.get(`/api/workout-history?club=${club}`));
+  expect(first.items).toHaveLength(32);
+  const next=`/api/workout-history?club=${club}&cursor=${first.next}`;
+  const older=await ok<WorkoutHistory>(page.request.get(next));
+  expect(older.items).toHaveLength(3);
+  expect(new Set([...first.items,...older.items].map(row=>row.id)).size).toBe(35);
+  expect(await ok<WorkoutHistory>(other.get(next))).toEqual({items:[],next:null});
+  expect((await page.request.get(`/api/workout-history?club=${club}&cursor=broken`)).status()).toBe(400);
+  await page.goto("/train");
+  await page.getByRole("combobox",{name:"Switch club"}).selectOption(club);
+  await expect(page.getByRole("heading",{name:"Welcome back, Alex."})).toBeVisible();
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Train",exact:true}).click();
+  await page.getByRole("button",{name:"History",exact:true}).click();
+  await expect(page.getByText("Oldest effort",{exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Load older",exact:true}).click();
+  await page.locator(".list-row").filter({hasText:"Oldest effort"}).getByRole("link",{name:"View",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Oldest effort",exact:true})).toBeVisible();
+  await other.dispose();
 });
