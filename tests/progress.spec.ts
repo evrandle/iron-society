@@ -49,10 +49,14 @@ for(const width of [360,1440]){
       await page.getByRole("button",{name:"Record a test"}).click();
       const entry=page.getByRole("region",{name:"Benchmark entry"});
       await expect(entry.getByRole("heading")).toBeFocused();
+      const date=entry.getByLabel("Date",{exact:true});
+      const yesterday=new Date(Date.parse(await date.inputValue())-86400000).toISOString().slice(0,10);
+      await date.fill(yesterday);
       await entry.getByLabel("Visibility").selectOption({label:"Only me"});
       await entry.getByLabel("Result (lb)").fill("225");
       await entry.getByLabel("Protocol").selectOption("tested");
       await entry.getByRole("combobox",{name:"Benchmark",exact:true}).selectOption("mile");
+      await expect(date).toHaveValue(yesterday);
       await expect(entry.getByLabel("Visibility")).toHaveValue("private");
       await expect(entry.getByLabel("Result (seconds)")).toHaveValue("");
       await expect(entry.getByLabel("Protocol")).toHaveValue("standard");
