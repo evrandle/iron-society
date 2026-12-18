@@ -120,14 +120,14 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       case when o.athlete=$2 then o.title else 'Training' end title,
       case when o.athlete=$2 then o.prescription else null end prescription,
       case when o.athlete=$2 then (select w.id from workouts w where w.occurrence=o.id and w.status='completed') end completed,
-      case when o.athlete=$2 then (select w.id from workouts w where w.occurrence=o.id and w.status='active') end started,
+      case when o.athlete=$2 then (select w.id from workouts w where w.occurrence=o.id and w.status='active' and w.started_at is not null) end started,
       (o.athlete=$2 and o.flexible) flexible,
       (o.athlete=$2) mine from occurrences o join memberships m on m.club=o.club and m.athlete=o.athlete and m.status='active'
       where o.club=$1 and o.status<>'superseded' and ((o.due between $3 and $4) or (o.athlete=$2 and o.due<$3 and o.status='scheduled'
         and not exists(select 1 from workouts w where w.occurrence=o.id and w.status='completed')))
       and (o.group_workout is null or exists(select 1 from group_workouts g
         join memberships host on (host.club,host.athlete)=(g.club,g.host) and host.status='active' where g.id=o.group_workout)
-        or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded'))
+        or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null))
       order by o.due,o.id limit 300`,[c.id,c.athlete,start,end]),
     db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]),
     workoutHistory(c,null),

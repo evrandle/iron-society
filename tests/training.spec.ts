@@ -243,8 +243,11 @@ test("group workout RSVPs keep one scaled personal session and the feed groups o
   await card.getByRole("combobox",{name:"Attached workout",exact:true}).selectOption(`plan:${plan.id}`);
   await card.getByRole("button",{name:"Save attached workout"}).click();
   await expect(card.getByText("Group workout: Crew 4×5")).toBeVisible();
+  const opened=await ok<{id:string}>(mutation(member,"start",club,{occurrence:before.id,title,units:"imperial",operation:randomUUID(),deferStart:true}));
+  expect((await workout(member,club,opened.id)).started_at).toBeNull();
   await respond(member,false);
   expect(await scheduled(member)).toHaveLength(0);
+  expect((await member.get(`/api/workout?club=${club}&id=${opened.id}`)).status()).toBe(404);
   await Promise.all([respond(member,true),respond(member,true)]);
   const [alexSession,beaSession]=await Promise.all([scheduled(owner),scheduled(member)]);
   expect(alexSession).toHaveLength(1);
@@ -398,6 +401,11 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await context.setOffline(true);
   await page.getByRole("button",{name:"Add lift"}).click();
   await page.getByLabel("Load (lb)").fill("225");
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Load (lb)")).toHaveValue("225");
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Start",exact:true}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
   await page.getByRole("button",{name:"Duplicate set"}).click();
   await page.getByRole("button",{name:"Complete set 2",exact:true}).click();
@@ -417,7 +425,8 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   const club=url.searchParams.get("club")!;
   const operation=request.postDataJSON();
   const performedNow=await workout(page.request,club,operation.id);
-  expect(performedNow.performed_at).toBe(performedNow.started_at);
+  expect(performedNow.started_at).toBe(operation.startedAt);
+  expect(Date.parse(performedNow.performed_at)).toBeLessThan(Date.parse(performedNow.started_at!));
   const first=await ok(page.request.post(url.href,{data:operation}));
   expect(await ok(page.request.post(url.href,{data:operation}))).toEqual(first);
   const fresh=await browser.newContext({baseURL});
@@ -548,6 +557,7 @@ test("live workout logging: blank inputs, paused rest timer, offline reconnect, 
   await expect(page.locator(".workout-footer")).not.toContainText("NaN");
   await page.getByLabel("Load (lb)").fill("205");
   await page.getByLabel("Reps",{exact:true}).fill("5.5");
+  await page.getByRole("button",{name:"Start",exact:true}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
   await page.getByRole("button",{name:"Finish workout",exact:true}).click();
   await page.getByRole("button",{name:"Confirm Finish"}).click();

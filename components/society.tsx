@@ -116,7 +116,7 @@ export default function Society(){
   }
   async function deleteAccount(){await api("delete-account",undefined,{confirmation:"DELETE"});await clearSession();}
   async function start(title:string,occurrence?:string,options?:object){
-    const active=await action<{id:string}>("start",{operation:crypto.randomUUID(),title,occurrence,units:boot?.actor?.units??"imperial",...options});
+    const active=await action<{id:string}>("start",{operation:crypto.randomUUID(),title,occurrence,deferStart:true,units:boot?.actor?.units??"imperial",...options});
     navigate(`/train/session/${active.id}`);
   }
   const profile=boot?.actor??cached?.profile;

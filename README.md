@@ -65,7 +65,7 @@ In **Train → History**, download the CSV template to import historical strengt
 
 On **Home → Start workout**, add strength and cardio exercises, set targets and rest, then choose **Save template**, **Place on calendar** with a date, or **Start now**. In **Train → Templates**, place or start any visible template, duplicate it, or edit and delete your own. Templates are private unless shared with the club. Calendar placements are independent copies; changing or deleting a template does not alter workouts already scheduled or logged.
 
-Open a personal workout on **Calendar** to reschedule it or remove it before starting. Previously published plan versions are copied to templates; their existing occurrences, dates and history are preserved.
+Opening a workout lets you review and edit its sets before pressing **Start** to begin the elapsed timer. Until then, a personal workout on **Calendar** can still be rescheduled or removed. Previously published plan versions are copied to templates; their existing occurrences, dates and history are preserved.
 
 ### Group workouts
 

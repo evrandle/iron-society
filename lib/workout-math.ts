@@ -1,6 +1,10 @@
 import { estMax, toGrams, toMillimeters } from "./domain";
 import { completedSetError, liftMetric, type Draft } from "./training";
 
+export function elapsedWorkoutSeconds(startedAt:string|null,now:number,pausedMs:number){
+  return startedAt?Math.max(0,Math.floor((now-Date.parse(startedAt)-pausedMs)/1000)):null;
+}
+
 export function summarize(input:Draft) {
   let volume=0;
   let distance=0;

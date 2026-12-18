@@ -41,6 +41,7 @@ for(const viewport of [{width:360,height:800,slug:"mobile"},{width:1440,height:1
       await bea.getByRole("button",{name:"Add lift"}).click();
       await bea.getByLabel("Load (lb)").fill("400");
       await bea.getByLabel("Private notes").fill(note);
+      await bea.getByRole("button",{name:"Start",exact:true}).click();
       await bea.getByRole("button",{name:"Complete set 1",exact:true}).click();
       await bea.getByRole("button",{name:"Finish workout",exact:true}).click();
       await bea.getByLabel("Workout visibility").selectOption("club");

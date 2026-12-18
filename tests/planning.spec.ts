@@ -120,7 +120,20 @@ test("Home designer saves a template and places flexible workouts with safe cale
   await details.getByRole("button",{name:"Start workout",exact:true}).click();
   await expect(page).toHaveURL(/\/train\/session\//);
   const id=page.url().split("/").at(-1)!;
-  const active=await read<FullWorkout>(client.get(`${endpoint("workout")}&id=${id}`));
+  const loadWorkout=()=>read<FullWorkout>(client.get(`${endpoint("workout")}&id=${id}`));
+  const draft=await loadWorkout();
+  expect(draft.started_at).toBeNull();
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  placed=(await dashboard()).occurrences.find(o=>o.title===title)!;
+  expect(placed.started).toBeNull();
+  await read(post("move",{id:placed.id,version:placed.version,due:thursday}));
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Start",exact:true})).toBeVisible();
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Start",exact:true}).click();
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toBeVisible();
+  await expect.poll(async()=>(await loadWorkout()).started_at).not.toBeNull();
+  const active=await loadWorkout();
   expect(active.draft.rows.map(r=>r.exercise)).toContain("Run");
   const blocked=async()=>{
     placed=(await dashboard()).occurrences.find(o=>o.title===title)!;

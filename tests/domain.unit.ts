@@ -1,7 +1,7 @@
 import { describe,expect,it } from "vitest";
 import { competitionRanks,estMax,fromGrams,fromMillimeters,goalProgress,intervalSeconds,roundLoad,toGrams,toMillimeters,weekBounds } from "../lib/domain";
 import { exerciseUnits,formatTrainingLoad,planLifts,previousPlanLoad,type Exercise,type SetRow } from "../lib/training";
-import { summarize } from "../lib/workout-math";
+import { elapsedWorkoutSeconds,summarize } from "../lib/workout-math";
 import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
 import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
@@ -70,6 +70,12 @@ describe("M2.1 competition scoring",()=>{
 
 const row: SetRow={id:"fixture",exercise:"Bench press",kind:"strength",type:"work",done:true,load:225,reps:5,rest:120,distance:0,seconds:0};
 describe("training calculation contract",()=>{
+  it("starts elapsed time only after Start and excludes paused time",()=>{
+    const start="2026-07-01T12:00:00.000Z", stamp=Date.parse(start);
+    expect(elapsedWorkoutSeconds(null,stamp+60000,0)).toBeNull();
+    expect(elapsedWorkoutSeconds(start,stamp,0)).toBe(0);
+    expect(elapsedWorkoutSeconds(start,stamp+12500,5000)).toBe(7);
+  });
   it("keeps an entry's personal load when its movement is renamed to a canonical alias",()=>{
     const entry:Exercise={entryId:crypto.randomUUID(),name:"Strict pull-up",kind:"strength",sets:3,reps:5,rest:90};
     const prior={id:crypto.randomUUID(),exercises:[entry],load_overrides_g:{[entry.entryId!]:4500}};

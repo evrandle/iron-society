@@ -8,8 +8,8 @@ import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
 import { resolveDesign,workoutDesignInput } from "./plans";
 
-export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),design:workoutDesignInput.optional(),units});
-export const draftInput=z.object({id:uuid,version:z.number().int().positive(),draft});
+export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),design:workoutDesignInput.optional(),deferStart:z.boolean().optional(),units});
+export const draftInput=z.object({id:uuid,version:z.number().int().positive(),draft,startedAt:z.iso.datetime().optional()});
 const completionInput=draftInput.extend({operation:uuid,visibility:sharing});
 export const finishInput=completionInput.extend({finishedAt:z.iso.datetime().optional()});
 export const editInput=completionInput.extend({date:date.optional(),title:z.string().trim().min(1).max(100)});
@@ -50,6 +50,19 @@ export async function workoutClub(athlete:string,id:string) {
   if(!row)throw new Problem(404,"Workout not found.");
   return row.club as string;
 }
+async function scheduledOccurrence(client:PoolClient,c:ClubContext,id:string){
+  const {rows:[plan]}=await client.query(`select o.* from occurrences o where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status='scheduled'
+    and (o.group_workout is null or exists(select 1 from group_workouts g join group_rsvps r on r.group_workout=g.id
+      join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
+      where g.id=o.group_workout and g.workout is not null and r.athlete=o.athlete and r.attending))`,[id,c.id,c.athlete]);
+  if(!plan)throw new Problem(404,"Planned workout not found.");
+  return plan;
+}
+async function startTime(client:PoolClient,c:ClubContext,row:{started_at:Date|null;occurrence:string|null},requested?:string){
+  if(row.started_at||!requested)return row.started_at;
+  if(row.occurrence)await scheduledOccurrence(client,c,row.occurrence);
+  return new Date(Math.min(+now(),Date.parse(requested)));
+}
 export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput>) {
   return transaction(async(client)=>{
     await serialize(client,c);
@@ -65,11 +78,7 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     let mode=input.units;
     let name=input.title;
     if(input.occurrence) {
-      const {rows:[plan]}=await client.query(`select o.* from occurrences o where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status='scheduled'
-        and (o.group_workout is null or exists(select 1 from group_workouts g join group_rsvps r on r.group_workout=g.id
-          join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
-          where g.id=o.group_workout and g.workout is not null and r.athlete=o.athlete and r.attending))`,[input.occurrence,c.id,c.athlete]);
-      if(!plan) throw new Problem(404,"Planned workout not found.");
+      const plan=await scheduledOccurrence(client,c,input.occurrence);
       if((await client.query("select 1 from workouts where occurrence=$1 and status<>'discarded'",[input.occurrence])).rowCount) throw new Problem(409,"This occurrence already has a workout.");
       rows=plan.prescription.exercises;
       mode=plan.prescription.units;
@@ -83,17 +92,19 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     if(input.date && input.date>current.toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const stamp=input.date&&input.date!==current.toISODate()?DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12}):current;
     const {rows:[row]}=await client.query(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,started_at)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),current.toJSDate()]);
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),input.deferStart?null:current.toJSDate()]);
     await remember(client,c,input.operation,"start",row);
     return row;
   });
 }
 export async function saveDraft(c:ClubContext,input:z.infer<typeof draftInput>) {
   return transaction(async(client)=>{
+    if(input.startedAt)await serialize(client,c);
     const row=await loadOwn(client,c,input.id);
     if(row.status!=="active") throw new Problem(409,"This workout is no longer active.",{workout:row});
     requireVersion(row,input.version);
-    const {rows:[saved]}=await client.query("update workouts set draft=$2,version=version+1 where id=$1 returning version",[row.id,JSON.stringify(input.draft)]);
+    const startedAt=await startTime(client,c,row,input.startedAt);
+    const {rows:[saved]}=await client.query("update workouts set draft=$2,started_at=$3,version=version+1 where id=$1 returning version,started_at",[row.id,JSON.stringify(input.draft),startedAt]);
     return saved;
   });
 }
@@ -126,11 +137,13 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     if(dateInput&&dateInput>DateTime.fromJSDate(now(),{zone:row.timezone}).toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const when=dateInput&&dateInput!==row.local_date?DateTime.fromISO(dateInput,{zone:row.timezone}).set({hour:12}).toJSDate():row.performed_at;
     const confirmed="finishedAt" in input&&input.finishedAt?Date.parse(input.finishedAt):+received;
-    const finished=new Date(Math.min(+received,Math.max(+row.started_at,confirmed)));
+    const startedAt=await startTime(client,c,row,edit?undefined:input.startedAt);
+    if(!startedAt)throw new Problem(400,"Start the workout before finishing it.");
+    const finished=new Date(Math.min(+received,Math.max(+startedAt,confirmed)));
     const {rows:[saved]}=await client.query(`update workouts set status='completed', finished_at=coalesce(finished_at,$2),
-      visibility=$3,draft=$4,note=$5,volume_g=$6,distance_mm=$7,version=version+1,title=$8,performed_at=$9,local_date=$10 where id=$1
-      returning id,version,visibility,volume_g,distance_mm,finished_at`,
-      [row.id,finished,input.visibility,JSON.stringify(input.draft),input.draft.note,volume.volume,volume.distance,"title" in input?input.title:row.title,when,dateInput??row.local_date]);
+      visibility=$3,draft=$4,note=$5,volume_g=$6,distance_mm=$7,version=version+1,title=$8,performed_at=$9,local_date=$10,started_at=$11 where id=$1
+      returning id,version,visibility,volume_g,distance_mm,started_at,finished_at`,
+      [row.id,finished,input.visibility,JSON.stringify(input.draft),input.draft.note,volume.volume,volume.distance,"title" in input?input.title:row.title,when,dateInput??row.local_date,startedAt]);
     await rebuild(client,c,input,volume,when);
     await client.query("insert into outbox(club,source,kind,dedupe_key) values($1,$2,$3,$4)",[c.id,row.id,kind,`${row.id}:${saved.version}`]);
     const result={...saved,milestones:await milestones(client,row.id)};
