@@ -74,6 +74,16 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
     await read(post(bea.context,"test",{metric:"bench-press",value:225,date:today,visibility:"club",units:"imperial",mode:"tested"}));
     expect((await event(threshold)).standings).toMatchObject([{athlete:bea.id,score:100}]);
 
+    const rankedEntrants=[bea,cal,actors[3]];
+    const {id:rankedRow}=await read<{id:string}>(post(owner,"club-event",{name:"Ranked row",starts:today,ends:today,
+      rules:{kind:"challenge",format:"head-to-head",participants:rankedEntrants.map(a=>a.id),measure:{mode:"best",metric:"2k-row",protocol:"ergometer-v1"}}}));
+    for(const a of rankedEntrants)await read(action(a.context,rankedRow,"enter"));
+    for(const [a,time] of [[bea,420],[cal,430]] as const)
+      await read(post(a.context,"test",{metric:"2k-row",value:time,date:today,visibility:"club",units:"imperial"}));
+    expect((await event(rankedRow)).standings.map(p=>[p.athlete,p.rank,p.score])).toEqual([
+      [bea.id,1,100],[cal.id,2,50],[actors[3].id,null,0],
+    ]);
+
     const saturday=monday.plus({days:5});
     const {id:combine}=await read<{id:string}>(post(owner,"club-event",{name:"Foundry combine test",starts:saturday.toISODate(),
       ends:saturday.plus({days:1}).toISODate(),rules:{kind:"combine",participants:[bea.id,cal.id],judges:[],alternatives:true,

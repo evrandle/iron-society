@@ -188,7 +188,8 @@ export async function clubTraditions(c:ClubContext){
         if(m.mode==="checklist")score=m.items.every(item=>logs.some(a=>a.athlete===p.athlete&&a.discipline===item&&shared(a)))?100:0;
         if(m.mode==="best"){
           const values=applied.map(entry=>result(entry.athlete,m.metric,m.protocol)?.value??null);
-          score=rankPoints(values.map(value=>value===null?null:standards[m.metric].direction*value))[applied.indexOf(p)];
+          const i=applied.indexOf(p);
+          if(values[i]!==null)score=rankPoints(values.map(value=>value===null?null:standards[m.metric].direction*value))[i];
         }
         if(m.mode==="improvement"){
           const prior=result(p.athlete,m.metric,m.protocol,start.minus({days:28}),start),current=result(p.athlete,m.metric,m.protocol);
@@ -209,7 +210,8 @@ export async function clubTraditions(c:ClubContext){
       }
       return {...p,name:name(p.athlete)!,score,details};
     });
-    const standings=[...new Set(scores.map(p=>p.division))].flatMap(division=>ranked(scores.filter(p=>p.division===division),p=>p.score));
+    const standings=[...new Set(scores.map(p=>p.division))].flatMap(division=>ranked(scores.filter(p=>p.division===division),p=>p.score))
+      .map(p=>r.kind==="challenge"&&r.measure.mode==="best"&&p.rank===null?{...p,score:0}:p);
     const matches=r.kind==="matchups"?roundRobin(r.participants).map(round=>{
       const from=start.plus({weeks:round.round-1}),to=from.plus({weeks:1});
       const score=(id:string|null)=>{
