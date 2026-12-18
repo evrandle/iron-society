@@ -70,6 +70,14 @@ test("Home designer saves a template and places flexible workouts with safe cale
   await page.getByRole("link",{name:"Browse templates"}).click();
   const row=page.locator("details").filter({has:page.getByText(title,{exact:true})});
   await row.locator("summary").click();
+  await row.getByRole("button",{name:"Edit",exact:true}).click();
+  await page.locator(".editor-panel").getByLabel("Template name").fill("Unsaved edit");
+  await row.getByRole("button",{name:"Duplicate",exact:true}).click();
+  const copy=page.locator(".editor-panel");
+  await expect(copy.getByLabel("Template name")).toHaveValue(`${title} (copy)`);
+  await copy.getByRole("button",{name:"Save template"}).click();
+  await expect(page.getByText(`${title} (copy)`,{exact:true})).toBeVisible();
+  expect((await dashboard()).templates.find(t=>t.id===template.id)).toMatchObject({name:title,version:template.version});
   await row.getByLabel("Workout date").fill(tuesday);
   await row.getByRole("button",{name:"Place on calendar"}).click();
   await chip.click();

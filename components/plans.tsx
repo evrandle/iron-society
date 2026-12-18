@@ -53,7 +53,7 @@ export function Train({data,club,profile,action,start,onPlaced,initialTab="plann
       </details>):<Empty>No saved templates yet.</Empty>}</section>}
     {tab==="history"&&<History key={`${data.historyNext}:${importVersion}`} club={club} latest={{items:data.history,next:data.historyNext}}/>}
     {tab==="history"&&<CsvImport action={action} onImported={()=>setImportVersion(n=>n+1)}/>}
-    {form&&<WorkoutDesigner key={form.template?.id??form.copy?.id??"new"} {...form} close={()=>setForm(null)} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced}/>}
+    {form&&<WorkoutDesigner key={form.template?`edit:${form.template.id}`:form.copy?`copy:${form.copy.id}`:"new"} {...form} close={()=>setForm(null)} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced}/>}
     {error&&<p role="alert" className="error">{error}</p>}
   </>;
 }
