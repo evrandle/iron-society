@@ -267,13 +267,14 @@ export async function clubTraditions(c:ClubContext){
       const m=r.measure;
       const values=r.teams.map(team=>{
         const people=scores.filter(p=>p.team===team);
+        const scored=people.filter(p=>p.score!==null);
         const distance=contributions.filter(p=>eligible(p.athlete)&&people.some(a=>a.athlete===p.athlete)).reduce((sum,p)=>sum+p.miles,0);
         const bestAttempts=m.mode==="best"?people.flatMap(p=>{
           const value=eligible(p.athlete)?result(p.athlete,m.metric,m.protocol)?.value:null;
           return value==null?[]:[standards[m.metric].direction*value];
         }):[];
-        const raw=!people.length?null:m.mode==="best"?(bestAttempts.length?Math.max(...bestAttempts):null):
-          m.mode==="distance"?clamp(100*distance/m.miles):people.reduce((sum,p)=>sum+(p.score??0),0)/people.length;
+        const raw=!scored.length?null:m.mode==="best"?(bestAttempts.length?Math.max(...bestAttempts):null):
+          m.mode==="distance"?clamp(100*distance/m.miles):scored.reduce((sum,p)=>sum+p.score!,0)/scored.length;
         return {team,distance,raw,members:people.length};
       });
       const points=rankPoints(values.map(p=>p.raw));

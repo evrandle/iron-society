@@ -143,3 +143,32 @@ test("owner can find, privatize and delete a photo beyond the first page",async(
   await expect(photo).toHaveCount(0);
   expect((await read<PhotoPage>(owner.get(`${url}&cursor=${first.next}`))).items.map(p=>p.id)).not.toContain(old.id);
 });
+
+test("team averages and rankings omit pending and excluded challenge results",async({request,playwright,baseURL})=>{
+  const other=await playwright.request.newContext({baseURL});
+  try{
+    await read(request.post("/api/demo-login",{data:{email:"eli@iron.example"}}));
+    await read(other.post("/api/demo-login",{data:{email:"cal@iron.example"}}));
+    const {actor:eli}=await read<Bootstrap>(request.get("/api/bootstrap"));
+    const {actor:cal}=await read<Bootstrap>(other.get("/api/bootstrap"));
+    const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Results ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+    const post=(c:APIRequestContext,action:string,data:object)=>read(c.post(`/api/${action}?club=${club}`,{data}));
+    const {path}=await post(request,"invite",{}) as {path:string};
+    await read(other.post("/api/accept-invite",{data:{token:path.split("/").at(-1)}}));
+    const {today}=await read<Dashboard>(request.get(`/api/dashboard?club=${club}`));
+    const {id}=await post(request,"club-event",{name:"Team checklist",starts:today,ends:today,
+      rules:{kind:"challenge",format:"team",teams:["Forge","Anvil"],participants:[],measure:{mode:"checklist",items:["Warm up"]}}}) as {id:string};
+    const act=(c:APIRequestContext,op:string,fields:object)=>post(c,"club-event-action",{id,op,...fields});
+    const teams=async()=>(await read<TraditionsView>(request.get(`/api/traditions?club=${club}`))).events.find(e=>e.id===id)!.teams;
+    await act(request,"enter",{team:"Forge"});
+    await act(other,"enter",{team:"Forge"});
+    await act(request,"attempt",{operation:randomUUID(),athlete:eli!.id,discipline:"Warm up",value:1});
+    expect((await teams())[0]).toMatchObject({team:"Forge",members:2,score:50,rank:1});
+    await act(other,"challenge-dispute",{reason:"Please review my result"});
+    expect((await teams())[0]).toMatchObject({team:"Forge",members:2,score:100,rank:1});
+    await act(request,"challenge-decision",{athlete:cal!.id,accept:false,reason:"Exclude the result"});
+    expect((await teams())[0]).toMatchObject({team:"Forge",members:2,score:100,rank:1});
+    await act(request,"challenge-dispute",{reason:"Review my result too"});
+    expect((await teams())[0]).toMatchObject({team:"Forge",members:2,score:null,rank:null});
+  }finally{await other.dispose();}
+});
