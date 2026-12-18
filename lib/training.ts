@@ -76,6 +76,16 @@ export const standards = {
 } as const;
 export type Metric = keyof typeof standards;
 export const metrics = z.enum(Object.keys(standards) as [Metric,...Metric[]]);
+export function benchmarkProtocols(metric:Metric) {
+  const standard=standards[metric];
+  const options:{mode:"standard"|"tested"|"indoor";id:string;label:string}[]=[
+    {mode:"standard",id:standard.protocol,label:standard.type==="load"?"Estimated max":standard.protocol==="measured-outdoor-v1"?"Outdoor time":
+      standard.type==="distance"?"Standing":standard.protocol==="ergometer-v1"?"Ergometer":"Strict"}
+  ];
+  if(standard.type==="load") options.push({mode:"tested",id:"tested-v1",label:"Tested single"});
+  if(standard.protocol==="measured-outdoor-v1") options.push({mode:"indoor",id:"measured-indoor-v1",label:"Indoor time"});
+  return options;
+}
 
 export function blankRow(exercise: Exercise): SetRow {
   return { id: crypto.randomUUID(), exercise:exercise.name, kind:exercise.kind, type:"work", done:false,

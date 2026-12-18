@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DateTime } from "luxon";
 import { goalProgress, toGrams, weekBounds } from "../domain";
-import { date, metrics, sharing, standards, units, uuid } from "../training";
+import { benchmarkProtocols, date, metrics, sharing, standards, units, uuid } from "../training";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
 import type { Workout } from "../view";
@@ -72,8 +72,7 @@ function canonical(metric:keyof typeof standards,value:number,mode:string) {
   return standards[metric].type==="load"?toGrams(value,mode):value;
 }
 export async function recordTest(c:ClubContext,input:z.infer<typeof testInput>) {
-  const metric=standards[input.metric];
-  const protocol=input.mode==="tested" && metric.type==="load"?"tested-v1":input.mode==="indoor" && metric.type==="time" && metric.protocol==="measured-outdoor-v1"?"measured-indoor-v1":metric.protocol;
+  const protocol=benchmarkProtocols(input.metric).find(option=>option.mode===input.mode)?.id??standards[input.metric].protocol;
   const current=DateTime.fromJSDate(now(),{zone:c.timezone});
   if(input.date>current.toISODate()!) throw new Problem(400,"Test date cannot be in the future.");
   const when=input.date===current.toISODate()?current:DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12});
