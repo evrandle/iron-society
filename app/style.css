@@ -250,6 +250,18 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .standing-rank{color:var(--forest);font-weight:700}
 .share-preview{padding:16px;margin-top:12px;background:var(--forest);color:var(--paper);border-radius:5px}
 .share-preview h3{color:inherit}
+.photo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px;margin-top:16px}
+.photo-grid figure{margin:0;padding:12px;border:1px solid var(--line);border-radius:5px}
+.photo-grid img{display:block;width:100%;height:200px;object-fit:contain;background:var(--ivory)}
+.photo-grid figcaption{margin:8px 0}
+.printed-scorecard{display:none}
+@media print{
+  body:has(.print-ready) :is(.sidebar,.topbar,.bottomnav,.more-menu,.offline-flag,.content > :not(.print-ready),.print-ready > :not(.printed-scorecard)){display:none!important}
+  body:has(.print-ready) :is(.layout,.workspace,.content,.print-ready,.printed-scorecard){display:block!important;margin:0;padding:0;background:white;color:black;border:none}
+  .printed-scorecard section{break-inside:avoid}
+  .printed-scorecard table{width:100%;border-collapse:collapse;margin-bottom:16px}
+  .printed-scorecard :is(th,td){border:1px solid #888;text-align:left;padding:5px}
+}
 @media(max-width:600px){.competition-split{grid-template-columns:minmax(0,1fr);gap:5px}.competition-card-head{gap:8px}}
 @media(max-width:1000px){.layout{grid-template-columns:188px minmax(0,1fr)}.sidebar{padding-left:12px;padding-right:12px}.week-grid th:first-child{width:65px}.week-grid th,.week-grid td{padding:4px}.home-columns{gap:13px}}
 @media(max-width:750px){
