@@ -104,7 +104,7 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     if(row.status!==(edit?"completed":"active")) throw new Problem(409,"Workout status changed.",{workout:row});
     requireVersion(row,input.version);
     const volume=summarize(input.draft);
-    if(!input.draft.rows.some(set=>set.done && (set.kind==="strength"?set.reps>0:set.seconds>0))) throw new Problem(400,"Complete at least one set or cardio segment first.");
+    if(!input.draft.rows.some(set=>set.done && (set.kind==="strength"?(set.reps??0)>0:(set.seconds??0)>0))) throw new Problem(400,"Complete at least one set or cardio segment first.");
     const dateInput="date" in input?input.date:undefined;
     if(dateInput&&dateInput>DateTime.fromJSDate(now(),{zone:row.timezone}).toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const when=dateInput&&dateInput!==row.local_date?DateTime.fromISO(dateInput,{zone:row.timezone}).set({hour:12}).toJSDate():row.performed_at;

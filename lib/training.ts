@@ -25,11 +25,16 @@ export const exercises = z.array(z.object({
 export const setRow = z.object({
   id: uuid, exercise: z.string().trim().min(1).max(100), kind: z.enum(["strength","cardio"]),
   type: z.enum(["work","warmup","tested"]), done: z.boolean(),
-  load: z.number().min(0).max(maxSetLoad), reps: z.number().int().min(0).max(200),
-  distance: z.number().min(0).max(1000), seconds: z.number().min(0).max(86400),
+  load: z.number().min(0).max(maxSetLoad).nullable(), reps: z.number().min(0).max(200).nullable(),
+  distance: z.number().min(0).max(1000).nullable(), seconds: z.number().min(0).max(86400).nullable(),
   rest: z.number().int().min(0).max(3600), effort: z.number().min(0).max(10).optional(),
   indoor: z.boolean().optional(), elevation: z.number().min(-10000).max(100000).optional(),
-  averageHR: z.number().int().min(20).max(300).optional(), failed: z.number().int().min(0).max(200).optional()
+  averageHR: z.number().int().min(20).max(300).optional(), failed: z.number().min(0).max(200).optional()
+}).superRefine((row,ctx)=>{
+  if(row.done){
+    const message=completedSetError(row);
+    if(message)ctx.addIssue({code:"custom",message});
+  }
 });
 export const draft = z.object({
   units, rows: z.array(setRow).max(160), restEnd: z.number().nullable().default(null),
@@ -39,6 +44,12 @@ export const draft = z.object({
 export type Exercise = z.infer<typeof exercises>[number];
 export type SetRow = z.infer<typeof setRow>;
 export type Draft = z.infer<typeof draft>;
+export function completedSetError(row:SetRow) {
+  const fields=row.kind==="strength"?[row.load,row.reps]:[row.distance,row.seconds];
+  if(fields.some(value=>!Number.isFinite(value)))return "Enter numeric values for every completed set before saving.";
+  if(row.kind==="strength"&&(!Number.isInteger(row.reps)||(row.failed!==undefined&&!Number.isInteger(row.failed))))
+    return "Completed sets must have whole-number reps.";
+}
 export function exerciseUnits(item:Exercise,from:string,to:string):Exercise {
   if(from===to)return item;
   return {...item,load:item.load===undefined?undefined:Number(fromGrams(toGrams(item.load,from),to).toFixed(3)),

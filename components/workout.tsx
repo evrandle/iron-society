@@ -2,7 +2,7 @@
 import { useCallback,useEffect,useRef,useState } from "react";
 import { api,APIError,local,navigate,prepareOffline,wallClock } from "@/lib/client";
 import { formatTime,fromGrams,fromMillimeters,toGrams } from "@/lib/domain";
-import { blankRow,type Draft,type SetRow } from "@/lib/training";
+import { blankRow,completedSetError,type Draft,type SetRow } from "@/lib/training";
 import type { Club,Dashboard,FullWorkout,Profile } from "@/lib/view";
 import { summarize } from "@/lib/workout-math";
 import { platesFor } from "@/lib/plates";
@@ -101,7 +101,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     const timer=setTimeout(async()=>{
       const snapshot=current.current;
       if(!snapshot?.dirty||snapshot.pending||saving.current||!navigator.onLine) return;
-      if(snapshot.draft.rows.some(row=>!row.exercise.trim()||(row.done&&hasBlankNumbers(row)))) return;
+      if(snapshot.draft.rows.some(row=>!row.exercise.trim()||(row.done&&completedSetError(row)))) return;
       saving.current=true;
       try {
         const {version}=await api<{version:number}>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft)});
@@ -143,10 +143,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     const snapshot=current.current;
     if(!snapshot) return;
     if(details.rows.some(row=>!row.exercise.trim())){setError("Enter an exercise name for every set.");return;}
-    if(details.rows.some(row=>row.done&&hasBlankNumbers(row))){setError("Enter numeric values for every completed set before saving.");return;}
+    const invalid=details.rows.filter(row=>row.done).map(completedSetError).find(Boolean);
+    if(invalid){setError(invalid);return;}
     const clean=sanitizeDraft(details);
     const cleanSummary=summarize(clean);
-    if(cleanSummary.observations.length===0&&!clean.rows.some(row=>row.done&&(row.kind==="cardio"?row.seconds>0:row.reps>0))){setError("Complete at least one set or cardio segment first.");return;}
+    if(cleanSummary.observations.length===0&&!clean.rows.some(row=>row.done&&(row.kind==="cardio"?(row.seconds??0)>0:(row.reps??0)>0))){setError("Complete at least one set or cardio segment first.");return;}
     if(editing) {
       setBusy(true);setError("");
       try{await api("edit",club.id,{id,version:workout.version,draft:clean,operation:crypto.randomUUID(),visibility,date,title});await local("delete",id).catch(()=>undefined);await load();setEditing(false);void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
@@ -178,14 +179,14 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
           {(index===0||row.exercise!==details.rows[index-1].exercise)&&<p className="set-exercise"><b>{row.exercise}</b> {previous&&<span>Last: {formatNumber(fromGrams(toGrams(previous.load,previous.units),details.units),1)} {unit} × {previous.reps}</span>}</p>}
           <div className="set-line">
             <button className="icon-button set-details" aria-label={`Details for set ${index+1}`} onClick={()=>setExpanded(expanded===row.id?"":row.id)}>{index+1}</button>
-            {canEdit?<>{row.kind==="strength"?<><NumberField label={`Load (${unit})`} value={row.load} step={0.01} max={2000} onChange={load=>rowPatch(row.id,{load})}/><NumberField label="Reps" value={row.reps} max={200} onChange={reps=>rowPatch(row.id,{reps})}/></>:
-            <><NumberField label={`Distance (${unitD})`} value={row.distance} step={0.001} max={1000} onChange={distance=>rowPatch(row.id,{distance})}/><NumberField label="Time (sec)" value={row.seconds} max={86400} onChange={seconds=>rowPatch(row.id,{seconds})}/></>}
-            <button className="icon-button complete" aria-label={row.done?`Uncheck set ${index+1}`:`Complete set ${index+1}`} aria-pressed={row.done} disabled={Boolean(details.pausedAt)} onClick={()=>check(row,Date.now())}><Icon name="check"/></button></>:<><span>{row.kind==="strength"?`${row.load} ${unit}`:`${row.distance} ${unitD}`}</span><span>{row.kind==="strength"?`${row.reps} reps`:formatTime(row.seconds)}</span><span>{row.done?<Icon name="check"/>:"—"}</span></>}
+            {canEdit?<>{row.kind==="strength"?<><NumberField label={`Load (${unit})`} value={row.load??NaN} step={0.01} max={2000} onChange={load=>rowPatch(row.id,{load})}/><NumberField label="Reps" value={row.reps??NaN} max={200} onChange={reps=>rowPatch(row.id,{reps})}/></>:
+            <><NumberField label={`Distance (${unitD})`} value={row.distance??NaN} step={0.001} max={1000} onChange={distance=>rowPatch(row.id,{distance})}/><NumberField label="Time (sec)" value={row.seconds??NaN} max={86400} onChange={seconds=>rowPatch(row.id,{seconds})}/></>}
+            <button className="icon-button complete" aria-label={row.done?`Uncheck set ${index+1}`:`Complete set ${index+1}`} aria-pressed={row.done} disabled={Boolean(details.pausedAt)} onClick={()=>check(row,Date.now())}><Icon name="check"/></button></>:<><span>{row.kind==="strength"?row.load===null?"—":`${row.load} ${unit}`:row.distance===null?"—":`${row.distance} ${unitD}`}</span><span>{row.kind==="strength"?row.reps===null?"—":`${row.reps} reps`:row.seconds===null?"—":formatTime(row.seconds)}</span><span>{row.done?<Icon name="check"/>:"—"}</span></>}
           </div>
           {expanded===row.id&&<div className="set-expanded">{canEdit?<><div className="form-grid"><label>Exercise<input value={row.exercise} onChange={e=>rowPatch(row.id,{exercise:e.target.value})}/></label><label>Set type<select value={row.type} onChange={e=>rowPatch(row.id,{type:e.target.value as SetRow["type"]})}><option value="work">Work set</option><option value="warmup">Warm-up</option>{row.kind==="strength"&&<option value="tested">Explicit tested single</option>}</select></label>
           {row.kind==="strength"?<><NumberField label="RPE (optional)" value={row.effort??NaN} max={10} onChange={effort=>rowPatch(row.id,{effort:Number.isNaN(effort)?undefined:effort})} step={0.5}/><NumberField label="Failed reps" value={row.failed??0} max={200} onChange={failed=>rowPatch(row.id,{failed})}/></>:<><label className="checkline"><input type="checkbox" checked={row.indoor??false} onChange={e=>rowPatch(row.id,{indoor:e.target.checked})}/>Indoor</label><NumberField label="Average heart rate (private)" value={row.averageHR??NaN} min={20} max={300} onChange={averageHR=>rowPatch(row.id,{averageHR:Number.isNaN(averageHR)?undefined:averageHR})}/>
             <NumberField label="Elevation gain (m)" value={row.elevation??NaN} min={-10000} max={100000} onChange={elevation=>rowPatch(row.id,{elevation:Number.isNaN(elevation)?undefined:elevation})}/></>}</div>
-          {row.kind==="strength"&&<PlateCalculator load={row.load} unit={unit}/>}
+          {row.kind==="strength"&&<PlateCalculator load={row.load??NaN} unit={unit}/>}
           <div className="actions"><button className="button" onClick={()=>patch({rows:[...details.rows.slice(0,index+1),{...row,id:crypto.randomUUID(),done:false},...details.rows.slice(index+1)]})}>Duplicate set</button><button className="button danger" onClick={()=>patch({rows:details.rows.filter(item=>item.id!==row.id)})}>Remove set</button></div></>:<p>{setDetailsSummary(row)}</p>}</div>}
         </div>;})}
       {canEdit&&<div className="actions"><button className="button" onClick={()=>add("strength")}><Icon name="plus"/>Add lift</button><button className="button" onClick={()=>add("cardio")}><Icon name="plus"/>Add cardio</button></div>}
@@ -200,9 +201,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     </section>}
   </div>;
 }
-function hasBlankNumbers(row:SetRow){
-  return row.kind==="strength"?!Number.isFinite(row.load)||!Number.isFinite(row.reps):!Number.isFinite(row.distance)||!Number.isFinite(row.seconds);
-}
+const draftNumber=(value:number|null,max:number)=>value!==null&&Number.isFinite(value)?clamp(value,0,max):null;
 function clamp(value:number,min:number,max:number,fallback=0){
   if(!Number.isFinite(value)) return fallback;
   return Math.max(min,Math.min(max,value));
@@ -214,13 +213,13 @@ function sanitizeDraft(input:Draft):Draft{
       const effort=row.effort!==undefined&&Number.isFinite(row.effort)?clamp(row.effort,0,10):undefined;
       const averageHR=row.averageHR!==undefined&&Number.isFinite(row.averageHR)&&row.averageHR>=20&&row.averageHR<=300?Math.round(row.averageHR):undefined;
       const elevation=row.elevation!==undefined&&Number.isFinite(row.elevation)?clamp(row.elevation,-10000,100000):undefined;
-      const failed=row.failed!==undefined&&Number.isFinite(row.failed)?Math.round(clamp(row.failed,0,200)):undefined;
+      const failed=row.failed!==undefined&&Number.isFinite(row.failed)?clamp(row.failed,0,200):undefined;
       return {
         ...row,
-        load:clamp(row.load,0,2000),
-        reps:Math.round(clamp(row.reps,0,200)),
-        distance:clamp(row.distance,0,1000),
-        seconds:clamp(row.seconds,0,86400),
+        load:draftNumber(row.load,2000),
+        reps:draftNumber(row.reps,200),
+        distance:draftNumber(row.distance,1000),
+        seconds:draftNumber(row.seconds,86400),
         rest:Math.round(clamp(row.rest,0,3600)),
         effort,
         averageHR,

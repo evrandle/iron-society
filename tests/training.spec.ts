@@ -340,7 +340,7 @@ test("Train loads older private imports without duplicates or crossing athlete s
   await other.dispose();
 });
 
-test("live workout logging: blank inputs, paused rest timer, offline reconnect, edit and delete",async({page})=>{
+test("live workout logging: blank inputs, paused rest timer, offline reconnect, edit and delete",async({page,browser})=>{
   const apiErrors:string[]=[];
   page.on("response",res=>{if(res.url().includes("/api/")&&res.status()>=400)apiErrors.push(`${res.status()} ${res.url()}`);});
   await page.goto("/home");
@@ -352,12 +352,25 @@ test("live workout logging: blank inputs, paused rest timer, offline reconnect, 
   await page.getByRole("button",{name:"Start quick workout"}).click();
   await expect(page.getByText("Offline logging ready")).toBeVisible();
   await page.getByRole("button",{name:"Add lift"}).click();
+  const draftSync=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/draft"&&response.ok());
   await page.getByLabel("Load (lb)").fill("");
-  await page.waitForTimeout(800);
+  await draftSync;
+  const other=await browser.newContext({storageState:await page.context().storageState()});
+  try{
+    const secondPage=await other.newPage();
+    await secondPage.goto(page.url());
+    await expect(secondPage.getByLabel("Load (lb)")).toHaveValue("");
+  }finally{await other.close();}
   expect(apiErrors).toEqual([]);
   await expect(page.locator(".workout-footer")).not.toContainText("NaN");
   await page.getByLabel("Load (lb)").fill("205");
+  await page.getByLabel("Reps",{exact:true}).fill("5.5");
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+  await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm Finish"}).click();
+  await expect(page.getByText("Completed sets must have whole-number reps.")).toBeVisible();
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByLabel("Reps",{exact:true}).fill("5");
   await page.getByRole("button",{name:"Pause"}).click();
   const restAtPause=await page.locator(".workout-strip strong").nth(2).textContent();
   await page.waitForTimeout(1600);

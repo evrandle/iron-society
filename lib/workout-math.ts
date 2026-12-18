@@ -1,5 +1,5 @@
 import { estMax, toGrams, toMillimeters } from "./domain";
-import { liftMetric, type Draft } from "./training";
+import { completedSetError, liftMetric, type Draft } from "./training";
 
 export function summarize(input:Draft) {
   let volume=0;
@@ -7,16 +7,17 @@ export function summarize(input:Draft) {
   let moving=0;
   const observations=new Map<string,{metric:string;protocol:string;attempt:string;value:number}>();
   for(const row of input.rows.filter((set)=>set.done&&set.type!=="warmup")) {
+    if(completedSetError(row))continue;
     if(row.kind==="cardio") {
-      const seconds=Number.isFinite(row.seconds)?row.seconds:0;
-      const dist=Number.isFinite(row.distance)?row.distance:0;
+      const seconds=row.seconds??0;
+      const dist=row.distance??0;
       if(seconds>0) { distance+=toMillimeters(dist,input.units); moving+=seconds; }
       continue;
     }
-    const reps=Number.isFinite(row.reps)?Math.floor(row.reps):0;
+    const reps=row.reps??0;
     if(reps<1) continue;
     const metric=liftMetric(row.exercise);
-    const load=toGrams(Number.isFinite(row.load)?row.load:0,input.units);
+    const load=toGrams(row.load??0,input.units);
     volume+=load*reps;
     if(["strict-pull-up","push-up"].includes(metric)) {
       const key=`${metric}:strict-v1`;
