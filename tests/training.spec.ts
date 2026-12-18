@@ -245,9 +245,12 @@ test("group workout RSVPs keep one scaled personal session and the feed groups o
   await expect(card.getByText("Group workout: Crew 4×5")).toBeVisible();
   const opened=await ok<{id:string}>(mutation(member,"start",club,{occurrence:before.id,title,units:"imperial",operation:randomUUID(),deferStart:true}));
   expect((await workout(member,club,opened.id)).started_at).toBeNull();
+  const beforeChange=await workout(member,club,opened.id);
+  await ok(mutation(owner,"meetup-workout",club,{id,workout:{kind:"plan",id:plan.id}}));
+  expect(await workout(member,club,opened.id)).toMatchObject({occurrence:null,version:beforeChange.version,draft:beforeChange.draft});
   await respond(member,false);
   expect(await scheduled(member)).toHaveLength(0);
-  expect((await member.get(`/api/workout?club=${club}&id=${opened.id}`)).status()).toBe(404);
+  await ok(mutation(member,"discard",club,{id:opened.id}));
   await Promise.all([respond(member,true),respond(member,true)]);
   const [alexSession,beaSession]=await Promise.all([scheduled(owner),scheduled(member)]);
   expect(alexSession).toHaveLength(1);
