@@ -109,6 +109,7 @@ for(const width of [360,1440]){
         await clubLink.click();
         await expect(member).toHaveURL(`/home/club/${club}`);
         await visitClub(member,width);
+        await expect(member).toHaveURL("/club");
         await member.reload();
         await expect(heading(member,clubName)).toBeVisible();
         await outsider.goto(invitation.path);

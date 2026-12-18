@@ -11,6 +11,7 @@ import { WorkoutEditor,type LocalWorkout } from "./workout";
 import { Clubhouse,Progress,Settings } from "./people";
 
 const links=[["home","Home"],["train","Train"],["calendar","Calendar"],["compete","Compete"],["progress","Progress"],["club","Clubhouse"],["settings","Settings"]];
+const linkedClubId=(path:string)=>path.match(/^\/home\/club\/([\w-]+)$/)?.[1];
 export default function Society(){
   const path=usePathname();
   const selected=path.split("/")[1]||"home";
@@ -27,11 +28,15 @@ export default function Society(){
   },[]);
   const reloadBoot=useCallback(async()=>{
     const next=await api<Bootstrap>("bootstrap");
-    const remembered=next.actor&&sessionStorage.getItem("iron-club");
-    if(remembered)setClubId(current=>current||remembered);
+    const linked=next.clubs.find(item=>item.id===linkedClubId(window.location.pathname));
+    if(linked)rememberClub(linked.id);
+    else{
+      const remembered=next.actor&&sessionStorage.getItem("iron-club");
+      if(remembered)setClubId(current=>current||remembered);
+    }
     setBoot(next);
     return next;
-  },[]);
+  },[rememberClub]);
   useEffect(()=>{
     let live=true;
     Promise.resolve().then(reloadBoot).catch(async(e)=>{
@@ -55,12 +60,8 @@ export default function Society(){
     return()=>{active=false;};
   },[actorId,workoutId,offline,rememberClub]);
   const sessionRoute=workoutRoute?.id===workoutId?workoutRoute:null;
-  const homeClubId=path.match(/^\/home\/club\/([\w-]+)$/)?.[1];
+  const homeClubId=linkedClubId(path);
   const homeClub=boot?.clubs.find(item=>item.id===homeClubId);
-  const linkedClubId=homeClub?.id;
-  useEffect(()=>{
-    if(linkedClubId)rememberClub(linkedClubId);
-  },[linkedClubId,rememberClub]);
   const currentClub=homeClub??boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
   const activeClub=sessionRoute?.club??currentClub;
   const scope=activeClub?.id;
@@ -111,7 +112,7 @@ export default function Society(){
   const profile=boot?.actor??cached?.profile;
   if(!boot&&cached&&workoutId&&profile) return <main className="offline-shell"><WorkoutEditor key={workoutId} id={workoutId} club={cached.club} profile={profile} latest={{}} refresh={async()=>{await reloadBoot();}} today={cached.workout.local_date} initial={cached}/></main>;
   if(!boot) return <main className="auth"><State title={error?"Could not reach the clubhouse":"Opening the clubhouse…"}>{error&&<button className="button" onClick={()=>window.location.reload()}>Try again</button>}</State></main>;
-  if(invite!==undefined) return <Gate><Invite key={invite} token={invite} boot={boot} signedIn={reloadBoot} switchAccount={()=>signOut(path)} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});selectClub(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
+  if(invite!==undefined) return <Gate><Invite key={invite} token={invite} boot={boot} signedIn={reloadBoot} switchAccount={()=>signOut(path)} selectClub={selectClub} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});selectClub(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
   if(!profile) return <Gate><SignIn boot={boot} signedIn={reloadBoot}/></Gate>;
   const canDelete=!boot.demoAthletes.some(account=>account.email===profile.email);
   if(!profile.onboarded) return <Gate><h1>Make yourself at home.</h1><p>Tell your club what to call you. Sensitive training details stay private.</p><Settings profile={profile} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined}/></Gate>;
@@ -160,7 +161,7 @@ function SignIn({boot,signedIn}:{boot:Bootstrap;signedIn:()=>Promise<unknown>}){
     {boot.demo&&<div className="demo-picker"><span className="eyebrow">DEMO MODE · FICTIONAL ACCOUNTS</span><div>{boot.demoAthletes.map(athlete=><button className="button" key={athlete.email} disabled={busy} onClick={()=>void demo(athlete.email)}>{athlete.name}</button>)}</div></div>}
     {!boot.demo&&!boot.sandbox&&<State title="Sign-in unavailable"><p>Ask your club owner to enable email delivery.</p></State>}{error&&<p role="alert" className="error">{error}</p>}</>;
 }
-function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;switchAccount:()=>Promise<void>;accept:()=>Promise<void>}) {
+function Invite({token,boot,signedIn,switchAccount,selectClub,accept}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;switchAccount:()=>Promise<void>;selectClub:(id:string)=>void;accept:()=>Promise<void>}) {
   const actorId=boot.actor?.id;
   const [preview,setPreview]=useState<{actorId:string|undefined;event:InvitationPreview|null;error?:string}>();
   useEffect(()=>{
@@ -172,13 +173,14 @@ function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bo
   },[token,actorId]);
   const result=preview?.actorId===actorId?preview:undefined;
   const event=result?.event;
+  const memberClub=event?.memberClub;
   return <><div className="eyebrow">CLUB INVITATION</div><h1>{event?.name??"Your invitation"}</h1>
     {!result?<p role="status">Checking the invitation…</p>:result.error?<p role="alert" className="error">{result.error}</p>:
       !event?<p>This invitation is unavailable or has already been used. Ask a club owner or commissioner for a new link.</p>:
       event.status==="wrong-account"?<p>This invitation was sent to a different email address. Switch accounts to continue.</p>:
       event.status==="accepted"?<p>You&apos;re already a member.</p>:<p>You&apos;ve been invited to join this private athletic club.</p>}
     {event?.status==="wrong-account"?<Form label="Switch account" submit={switchAccount}/>:
-      event?.memberClub?<Link className="button button-primary" href={`/home/club/${event.memberClub}`}>Go to the club</Link>:
+      memberClub?<Link className="button button-primary" href={`/home/club/${memberClub}`} onNavigate={()=>selectClub(memberClub)}>Go to the club</Link>:
       event?.status==="available"&&(boot.actor?<Form label="Accept invitation" submit={accept}/>:<SignIn boot={boot} signedIn={signedIn}/>)}
     {result&&!event&&<Link href="/home" className="button">Back to Iron Society</Link>}</>;
 }
