@@ -36,7 +36,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     const goalInput={title:"Season bench",metric:"bench-press",baseline:200,target:240,baseline_on:start.plus({weeks:1}).toISODate()!,
       deadline:null,horizon:"season",visibility:"club",units:"imperial"};
     const {id:goal,version}=await read<{id:string;version:number}>(post(member,"goal",goalInput));
-    const rules={anchors:defaultAnchors,tests:["bench-press","5k"],events:[{name:"Opening challenge",due:next}],target:10};
+    const rules={anchors:defaultAnchors,tests:["bench-press","5k","sit-and-reach"],events:[{name:"Opening challenge",due:next}],target:10};
     const input={name:"Twelve-week championship",starts:next,rules};
     const {id}=await read<{id:string}>(post(owner,"season",input));
     const change=(operation:string,fields:object={},actor=owner)=>post(actor,"season-action",{id,operation,...fields});
@@ -52,6 +52,8 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await db.query("update seasons set starts_on=$2,ends_on=$3,rules=jsonb_set(rules,'{events,0,due}',to_jsonb($4::text)) where id=$1",[id,first,end,first]);
     await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,first]);
     await testResult(205,start.minus({days:1}).toISODate()!);
+    await testResult(-10,baseline,"sit-and-reach");
+    await testResult(0,baseline,"sit-and-reach");
     expect((await change("enroll",{goals:[goal],weeks:[first]},member)).status()).toBe(409);
     expect((await view()).season).toMatchObject({state:"locked",rules:{target:10,version:"iron-competition-1"}});
 
@@ -72,12 +74,13 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await testResult(208,goalInput.baseline_on);
     await testResult(2000,first,"5k");
     await testResult(1900,start.plus({weeks:1}).toISODate()!,"5k");
+    await testResult(-5,first,"sit-and-reach");
     await testResult(200,today);
     await testResult(-5,today,"sit-and-reach","private");
     const live=await view();
     expect(live.board[0].attendance).toEqual({completed:3,eligible:4,percent:75});
     expect(live.board[0].scores.challenges).toBe(0);
-    expect(live.board[0].scores.improvement).toBeCloseTo((1000*11/205+50)/2);
+    expect(live.board[0].scores.improvement).toBeCloseTo((1000*11/205+50+0)/3);
     expect(live.board[0].scores.goals).toBeCloseTo(20);
     expect(live.cards.find(card=>card.id===athlete)).toMatchObject({complete:false,coverage:1,rank:null});
     expect((await view(member)).personal.coverage).toBe(2);

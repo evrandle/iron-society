@@ -71,7 +71,7 @@ async function standings(reader:Reader,c:ClubContext,s:Season,asOf:DateTime,fina
   return ranked(people.filter(p=>!p.withdrawn).map(p=>{
     const evidence:Evidence={observations:[],goals:[],workouts:[]};
     const own=results.filter(r=>r.athlete===p.athlete);
-    const preseason=own.filter(r=>Date.parse(r.at)<+start&&r.value!==0);
+    const preseason=own.filter(r=>Date.parse(r.at)<+start);
     const current=own.filter(r=>Date.parse(r.at)>=+start);
     const dueTests=through>=start?s.rules.tests:[];
     const tests=dueTests.map(metric=>{
