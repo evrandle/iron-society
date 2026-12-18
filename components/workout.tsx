@@ -9,9 +9,9 @@ import { platesFor } from "@/lib/plates";
 import { dayLabel,Empty,formatNumber,Header,Icon,Link,NumberField,State } from "./common";
 
 export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;startRequestedAt?:string;pending?:{operation:string;visibility:Profile["sharing"];finishedAt?:string}};
-type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refresh:()=>Promise<void>;today:string;initial?:LocalWorkout};
+type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refresh:()=>Promise<void>;today:string;initial?:LocalWorkout;otherWorkout?:string};
 
-export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Props){
+export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,otherWorkout}:Props){
   const [model,setModel]=useState<LocalWorkout|null>(initial??null),[error,setError]=useState(""),[denied,setDenied]=useState(false);
   const [busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[finishing,setFinishing]=useState(false),[conflict,setConflict]=useState<FullWorkout|null>(null);
   const [savingLocally,setSavingLocally]=useState(false);
@@ -77,6 +77,14 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   const active=model?.workout.status==="active";
   useEffect(()=>{if(active&&navigator.onLine) void prepareOffline().then(setOfflineReady);},[active]);
 
+  const rejectStart=useCallback(async(error:unknown,requested?:string)=>{
+    const item=current.current;
+    if(!requested||requested!==item?.startRequestedAt||!(error instanceof APIError)||error.status<400||error.status>=500)return false;
+    await persist({...item,startRequestedAt:undefined,pending:undefined,
+      draft:{...item.draft,restEnd:null,pausedAt:null,pausedMs:0},dirty:true});
+    setFinishing(false);
+    return true;
+  },[persist]);
   const complete=useCallback(async () => {
     const pending=current.current;
     if(!pending?.pending||saving.current||!navigator.onLine)return;
@@ -89,12 +97,13 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       track({...pending,workout:finished,draft:clean,dirty:false,startRequestedAt:undefined,pending:undefined});setFinishing(false);
       await local("delete",id).catch(()=>undefined);void refresh().catch(()=>undefined);
     } catch(e) {
+      const rejected=await rejectStart(e,pending.startRequestedAt);
       if(e instanceof APIError&&e.status===409) {
         setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
-      } else if(e instanceof APIError && e.status===400) await persist({...pending,pending:undefined});
+      } else if(!rejected&&e instanceof APIError && e.status===400) await persist({...pending,pending:undefined});
       setError((e as Error).message);
     } finally {saving.current=false;setBusy(false);}
-  },[club.id,id,persist,refresh,track]);
+  },[club.id,id,persist,refresh,rejectStart,track]);
   useEffect(()=>{
     if(offline||!model?.dirty||conflict||!active) return;
     if(model.pending) { queueMicrotask(()=>void complete());return; }
@@ -105,17 +114,18 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       saving.current=true;
       try {
         const saved=await api<Pick<FullWorkout,"version"|"started_at"|"local_date"|"occurrence">>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft),startedAt:snapshot.startRequestedAt});
-        setError("");
+        if(snapshot.startRequestedAt)setError("");
         const next=current.current;
         if(next) await persist({...next,startRequestedAt:saved.started_at?undefined:next.startRequestedAt,
           dirty:next.draft!==snapshot.draft||(!saved.started_at&&!!next.startRequestedAt)||!!next.pending,workout:{...next.workout,...saved}});
       } catch(e) {
+        await rejectStart(e,snapshot.startRequestedAt);
         if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
         if(navigator.onLine) setError((e as Error).message);
       } finally {saving.current=false;}
     },model.startRequestedAt?0:650);
     return()=>clearTimeout(timer);
-  },[active,club.id,complete,conflict,id,model,offline,persist]);
+  },[active,club.id,complete,conflict,id,model,offline,persist,rejectStart]);
   if(!model) return <State title={denied?"Workout unavailable":error?"Could not load the workout":"Opening your workout…"}>{error&&<p>{error}</p>}{error&&<button className="button" onClick={()=>void load()}>Try again</button>}<Link href="/train" className="button">Back to Train</Link></State>;
   const {workout,draft:details,pending}=model;
   const startedAt=workout.started_at??model.startRequestedAt??null;
@@ -143,7 +153,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   function add(kind:SetRow["kind"]){const row=blankRow({name:kind==="strength"?"Bench press":"Run",kind,sets:1,reps:5,rest:90});patch({rows:[...current.current!.draft.rows,row]});setExpanded(row.id);}
   function begin(){
     const snapshot=current.current;
-    if(!snapshot||snapshot.startRequestedAt||snapshot.workout.started_at)return;
+    if(!snapshot||snapshot.startRequestedAt||snapshot.workout.started_at||otherWorkout)return;
     if(snapshot.draft.rows.some(row=>!row.exercise.trim())){setError("Enter an exercise name for every set.");return;}
     const stamp=wallClock();
     setClock(stamp);setError("");
@@ -172,7 +182,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     {error&&<p role="alert" className="error">{error}</p>}
     {conflict&&<section className="card card-pad"><h2>Draft conflict</h2><p>Another device saved version {conflict.version}. Your version is still stored on this device.{conflict.status==="completed"&&" The correction keeps the completed workout’s private note."}</p><div className="actions"><button className="button" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});else{track({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});void local("delete",id);}}}>Use server version</button><button className="button button-primary" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,dirty:true});else{track({...model,workout:conflict,draft:{...model.draft,note:conflict.draft.note},pending:undefined});setTitle(conflict.title);setDate(conflict.local_date);setVisibility(conflict.visibility);setEditing(true);}}}>{conflict.status==="active"?"Keep my draft":"Review local sets as a correction"}</button></div></section>}
     {pending&&!conflict&&<section className="card card-pad"><h2>Finish queued</h2><p>Your workout is saved on this device. Return online to finish automatically or retry manually.</p>{!offline&&<button className="button" onClick={()=>void complete()} disabled={busy}>Retry Finish</button>}</section>}
-    {active&&!startedAt&&canEdit&&<section className="card card-pad"><p>Review or adjust your workout. The timer begins when you press Start.</p><button className="button button-primary" onClick={begin}>Start</button></section>}
+    {active&&!startedAt&&canEdit&&<section className="card card-pad"><p>{otherWorkout?"Finish or resume your active workout first.":"Review or adjust your workout. The timer begins when you press Start."}</p><button className="button button-primary" disabled={!!otherWorkout} onClick={begin}>Start</button>{otherWorkout&&<Link className="button" href={`/train/session/${otherWorkout}`}>Resume workout</Link>}</section>}
     {active&&elapsed!==null&&<div className="workout-strip"><div><Icon name="clock"/><span><small>ELAPSED TIME</small><strong>{formatTime(elapsed)}</strong></span></div><div><Icon name="check"/><span><small>SETS COMPLETE</small><strong>{finished} / {details.rows.length}</strong></span></div>
      <div><Icon name="clock"/><span><small>REST TIMER</small><strong>{formatTime(remaining)}</strong></span></div></div>}
     {active&&startedAt&&canEdit&&<div className="timer-actions"><button className="button" onClick={()=>{const stamp=wallClock();if(details.pausedAt){const delta=Math.max(0,stamp-details.pausedAt);patch({pausedAt:null,pausedMs:details.pausedMs+delta,restEnd:details.restEnd&&details.restEnd>details.pausedAt?details.restEnd+delta:details.restEnd});}else patch({pausedAt:stamp});}}>{details.pausedAt?"Resume":"Pause"}</button>

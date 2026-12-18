@@ -59,6 +59,35 @@ test("same-title previews stay bound to their placement and record the week of S
   }
 });
 
+test("a rejected Start in another club does not restart the draft on reopen",async({page})=>{
+  const request=page.request;
+  await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const {clubs}=await read<Bootstrap>(request.get("/api/bootstrap"));
+  const other=clubs.find(item=>item.name==="Foundry Athletics")!.id;
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Start retry ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const post=(clubId:string,name:string,data:object)=>request.post(`/api/${name}?club=${clubId}`,{data});
+  const open=(clubId:string,title:string,deferStart:boolean)=>read<{id:string}>(post(clubId,"start",{title,units:"imperial",operation:randomUUID(),deferStart}));
+  const draft=await open(club,"Waiting workout",true);
+  const active=await open(other,"Active elsewhere",false);
+  try{
+    await page.goto(`/train/session/${draft.id}`);
+    const start=page.getByRole("button",{name:"Start",exact:true});
+    await start.click();
+    await expect(page.locator(".workout").getByRole("alert")).toHaveText("Finish or resume your active workout first.");
+    await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+    await read(post(other,"discard",{id:active.id}));
+    await page.reload();
+    await expect(start).toBeEnabled();
+    const load=()=>read<FullWorkout>(request.get(`/api/workout?club=${club}&id=${draft.id}`));
+    expect((await load()).started_at).toBeNull();
+    await start.click();
+    await expect.poll(async()=>(await load()).started_at).not.toBeNull();
+  }finally{
+    await post(other,"discard",{id:active.id});
+    await read(post(club,"discard",{id:draft.id}));
+  }
+});
+
 test("Train offers Resume for both standalone drafts",async({page})=>{
   await read(page.request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
   const {id:club}=await read<{id:string}>(page.request.post("/api/create-club",{data:{name:`Quick log drafts ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
