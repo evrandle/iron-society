@@ -25,11 +25,13 @@ export async function sendCode(email: string) {
   if(!emailLoginAvailable())throw new Problem(503,"Email delivery is unavailable.");
   await throttle(`email:${email}`,5,3600000);
   const code = String(randomInt(0,1000000)).padStart(6,"0");
+  const sandbox=process.env.IRON_EMAIL_MODE==="sandbox";
+  if(!sandbox&&!await deliverLoginCode(email,code))throw new Problem(503,"We couldn't send a sign-in code. Try again later.");
   await db.query(
     `insert into email_codes(email,digest,expires_at) values($1,$2,$3)
      on conflict(email) do update set digest=excluded.digest,expires_at=excluded.expires_at,tries=0`,
     [email,digest(email+":"+code),new Date(now().getTime()+600000)]);
-  if(!await deliverLoginCode(email,code))throw new Problem(503,"We couldn't send a sign-in code. Try again later.");
+  if(sandbox)await deliverLoginCode(email,code);
 }
 export async function login(email: string, code: string | null) {
   if (code === null && !isDemoEmail(email)) throw new Problem(403,"Demo sign-in is not available.");
