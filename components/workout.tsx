@@ -8,7 +8,7 @@ import { summarize } from "@/lib/workout-math";
 import { platesFor } from "@/lib/plates";
 import { dayLabel,Empty,formatNumber,Header,Icon,Link,NumberField,State } from "./common";
 
-export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;pending?:{operation:string;visibility:Profile["sharing"]}};
+export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;pending?:{operation:string;visibility:Profile["sharing"];finishedAt?:string}};
 type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refresh:()=>Promise<void>;today:string;initial?:LocalWorkout};
 
 export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Props){
@@ -83,9 +83,9 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     setBusy(true);setError("");saving.current=true;
     try {
       const clean=sanitizeDraft(pending.draft);
-      const result=await api<{version:number;milestones:string[]}>("finish",club.id,{id,version:pending.workout.version,draft:clean,...pending.pending});
+      const result=await api<{version:number;milestones:string[];finished_at:string}>("finish",club.id,{id,version:pending.workout.version,draft:clean,...pending.pending});
       const summary=summarize(clean), finished={...pending.workout,status:"completed" as const,version:result.version,
-        visibility:pending.pending.visibility,volume_g:String(summary.volume),distance_mm:String(summary.distance),finished_at:new Date().toISOString(),milestones:result.milestones};
+        visibility:pending.pending.visibility,volume_g:String(summary.volume),distance_mm:String(summary.distance),finished_at:result.finished_at,milestones:result.milestones};
       track({...pending,workout:finished,draft:clean,dirty:false,pending:undefined});setFinishing(false);
       await local("delete",id).catch(()=>undefined);void refresh().catch(()=>undefined);
     } catch(e) {
@@ -152,7 +152,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       setBusy(true);setError("");
       try{await api("edit",club.id,{id,version:workout.version,draft:clean,operation:crypto.randomUUID(),visibility,date,title});await local("delete",id).catch(()=>undefined);await load();setEditing(false);void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
     } else if(!snapshot.pending){
-      await persist({...snapshot,draft:clean,dirty:true,pending:{operation:crypto.randomUUID(),visibility}});
+      await persist({...snapshot,draft:clean,dirty:true,pending:{operation:crypto.randomUUID(),visibility,finishedAt:new Date().toISOString()}});
       if(navigator.onLine) await complete();
     } else await complete();
   }

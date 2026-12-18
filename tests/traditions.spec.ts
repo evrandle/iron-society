@@ -65,6 +65,45 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
     }
     expect((await event(closedRotation)).matches[0].pairs).toMatchObject([{left:bea.name,right:cal.name,status:"Right wins"}]);
 
+    const {id:offlineRotation}=await read<{id:string}>(post(owner,"club-event",{name:"Offline attendance round",starts:monday.toISODate(),
+      ends:monday.plus({days:6}).toISODate(),rules:{kind:"matchups",participants:[alex.id,cal.id]}}));
+    for(const a of [actors[0],cal])await read(action(a.context,offlineRotation,"enter"));
+    await db.query("update club_events set starts=$2,ends=$3 where id=$1",[offlineRotation,closedMonday.toISODate(),closedMonday.plus({days:6}).toISODate()]);
+    const exercises=[{name:"Bench press",kind:"strength",sets:1,reps:5,load:135,rest:0}];
+    const {rows:[offlineOccurrence]}=await db.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at)
+      values($1,$2,'Offline Thursday session',$3,$3,$4,($3::date-7)::timestamp at time zone 'America/Los_Angeles') returning id`,
+      [club,alex.id,due,{exercises,units:"imperial"}]);
+    const {id:offlineWorkout}=await read<{id:string}>(post(owner,"start",{operation:randomUUID(),occurrence:offlineOccurrence.id,
+      date:due,title:"Offline Thursday session",units:"imperial"}));
+    await db.query("update workouts set started_at=performed_at where id=$1",[offlineWorkout]);
+    const closedPair=async()=>(await event(offlineRotation)).matches[0].pairs[0];
+    expect(await closedPair()).toMatchObject({left:alex.name,right:cal.name,status:"Right wins"});
+    await page.goto(`/train/session/${offlineWorkout}`);
+    await expect(page.getByText("Offline logging ready",{exact:true})).toBeVisible();
+    const confirmed=DateTime.fromISO(due,{zone:"America/Los_Angeles"}).set({hour:13}).toJSDate();
+    await page.clock.setFixedTime(confirmed);
+    const context=page.context();
+    await context.setOffline(true);
+    await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+    await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+    await page.getByLabel("Workout visibility").selectOption("club");
+    await page.getByRole("button",{name:"Confirm Finish"}).click();
+    await expect(page.getByRole("heading",{name:"Finish queued"})).toBeVisible();
+    await page.clock.setFixedTime(new Date());
+    const synced=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/finish"&&response.ok());
+    await context.setOffline(false);
+    expect((await (await synced).json()).finished_at).toBe(confirmed.toISOString());
+    await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+    expect(await closedPair()).toMatchObject({status:"Draw"});
+
+    const {id:futureWorkout}=await read<{id:string}>(post(owner,"start",{operation:randomUUID(),title:"Future finish clamp",
+      units:"imperial",exercises}));
+    const futureDraft=(await read<FullWorkout>(owner.get(`/api/workout?club=${club}&id=${futureWorkout}`)));
+    const future=await read<{finished_at:string}>(post(owner,"finish",{id:futureWorkout,version:futureDraft.version,operation:randomUUID(),visibility:"private",
+      draft:{...futureDraft.draft,rows:futureDraft.draft.rows.map(row=>({...row,done:true}))},finishedAt:"2099-01-01T00:00:00.000Z"}));
+    expect(Date.parse(future.finished_at)).toBeLessThanOrEqual(Date.now());
+    expect(Date.parse(future.finished_at)).toBeGreaterThanOrEqual(Date.parse(futureDraft.started_at));
+
     const {id:threshold}=await read<{id:string}>(post(owner,"club-event",{name:"Exact bench threshold",starts:today,ends:today,
       rules:{kind:"challenge",format:"solo",participants:[bea.id],measure:{mode:"conditions",
         conditions:[{metric:"bench-press",protocol:"tested-v1",target:225}]}}}));
