@@ -271,6 +271,17 @@ test("Train loads older private imports without duplicates or crossing athlete s
   await page.getByRole("button",{name:"History",exact:true}).click();
   await expect(page.getByText("Oldest effort",{exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Load older",exact:true}).click();
+  await expect(page.getByText("Oldest effort",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Load older",exact:true})).toHaveCount(0);
+  await page.getByText("Import historical workouts from CSV",{exact:true}).click();
+  await page.getByLabel("Workout CSV").setInputFiles({
+    name:"new-run.csv",mimeType:"text/csv",buffer:Buffer.from(`${header}\n2025-01-03,Newest effort,Run,cardio,mi,,,3,1800,work`),
+  });
+  await page.getByRole("button",{name:"Preview import",exact:true}).click();
+  await page.getByRole("button",{name:"Import valid workouts",exact:true}).click();
+  await expect(page.getByText("Newest effort",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Load older",exact:true}).click();
+  await expect(page.locator(".list-row").filter({has:page.getByRole("link",{name:"View",exact:true})})).toHaveCount(36);
   await page.locator(".list-row").filter({hasText:"Oldest effort"}).getByRole("link",{name:"View",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Oldest effort",exact:true})).toBeVisible();
   await other.dispose();
