@@ -49,6 +49,22 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
       expect(new Set(opponents.filter(Boolean)).size).toBe(4);
     }
 
+    const closedMonday=DateTime.fromISO(today).startOf("week").minus({weeks:2});
+    const due=closedMonday.plus({days:3}).toISODate()!;
+    const nextWeek=closedMonday.plus({weeks:1}).toISODate()!;
+    const {id:closedRotation}=await read<{id:string}>(post(owner,"club-event",{name:"Closed attendance round",starts:monday.toISODate(),
+      ends:monday.plus({days:6}).toISODate(),rules:{kind:"matchups",participants:[bea.id,cal.id]}}));
+    for(const a of [bea,cal])await read(action(a.context,closedRotation,"enter"));
+    await db.query("update club_events set starts=$2,ends=$3 where id=$1",[closedRotation,closedMonday.toISODate(),closedMonday.plus({days:6}).toISODate()]);
+    for(const a of [bea,cal]){
+      const {rows:[occurrence]}=await db.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at)
+        values($1,$2,'Thursday session',$3,$3,'{}',($3::date-7)::timestamp at time zone 'America/Los_Angeles') returning id`,[club,a.id,due]);
+      await db.query(`insert into workouts(club,athlete,occurrence,title,status,performed_at,local_date,timezone,finished_at,visibility,draft)
+        values($1,$2,$3,'Thursday session','completed',$4::date::timestamp+interval '20 hours',$4,'America/Los_Angeles',
+        $5::date::timestamp+interval '20 hours','club','{}')`,[club,a.id,occurrence.id,due,a===bea?nextWeek:due]);
+    }
+    expect((await event(closedRotation)).matches[0].pairs).toMatchObject([{left:bea.name,right:cal.name,status:"Right wins"}]);
+
     const saturday=monday.plus({days:5});
     const {id:combine}=await read<{id:string}>(post(owner,"club-event",{name:"Foundry combine test",starts:saturday.toISODate(),
       ends:saturday.plus({days:1}).toISODate(),rules:{kind:"combine",participants:[bea.id,cal.id],judges:[],alternatives:true,

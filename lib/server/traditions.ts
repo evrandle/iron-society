@@ -151,7 +151,8 @@ export async function clubTraditions(c:ClubContext){
       join memberships m on m.club=o.club and m.athlete=o.athlete and m.status='active'
       where o.club=$1 and o.visibility='club' and o.performed_at>=($2::date::timestamp at time zone $3)-interval '28 days' and o.performed_at<=$4`,
       [c.id,first,c.timezone,now()]),
-    db.query<{id:string;athlete:string;date:string;completed:boolean}>(`select o.id,o.athlete,o.original_due::text date,w.id is not null completed
+    db.query<{id:string;athlete:string;date:string;performed:string|null;finished:string|null}>(`select o.id,o.athlete,o.original_due::text date,
+      (w.performed_at at time zone $4)::date::text performed,(w.finished_at at time zone $4)::date::text finished
       from occurrences o left join workouts w on w.occurrence=o.id and w.status='completed' and w.visibility='club'
       where o.club=$1 and o.original_due between $2 and $3 and o.committed_at<=date_trunc('week',o.original_due)::timestamp at time zone $4
       and (o.superseded_at is null or o.superseded_at>date_trunc('week',o.original_due)::timestamp at time zone $4)`,[c.id,first,today,c.timezone]),
@@ -167,7 +168,8 @@ export async function clubTraditions(c:ClubContext){
       best(observations.rows.filter(o=>o.athlete===athlete&&+new Date(o.at)>=+from&&+new Date(o.at)<+to).map(o=>({...o,at:new Date(o.at).toISOString()})),metric,protocol);
     const attendance=(athlete:string,from:string,to:string)=>{
       const obligations=planned.rows.filter(o=>o.athlete===athlete&&o.date>=from&&o.date<=to);
-      return obligations.length?100*obligations.filter(o=>o.completed).length/obligations.length:null;
+      return obligations.length?100*obligations.filter(o=>o.performed&&o.performed>=from&&o.performed<=to&&
+        o.finished&&o.finished>=from&&o.finished<=to).length/obligations.length:null;
     };
     const contributions=applied.map(p=>({athlete:p.athlete,name:name(p.athlete)!,miles:miles(uniqueDistance(workouts.rows.filter(w=>w.athlete===p.athlete&&w.date>=e.starts&&w.date<=e.ends)))}));
     const totalMiles=contributions.reduce((sum,row)=>sum+row.miles,0);
