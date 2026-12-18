@@ -2,6 +2,7 @@ import { expect,test,type APIRequestContext } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import pg from "pg";
 
 test("Resend replacements preserve usable codes without making any of them reusable",async({playwright})=>{
   const deliveries=new Map<string,string[]>();
@@ -34,6 +35,7 @@ globalThis.fetch=async(input,init)=>{
     stdio:["ignore","pipe","pipe"],
   });
   let request:APIRequestContext|undefined;
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
   try{
     const baseURL=await new Promise<string>((resolve,reject)=>{
       let output="";
@@ -68,8 +70,28 @@ globalThis.fetch=async(input,init)=>{
         expect((await verify(email,used)).status()).toBe(403);
       }
     }
+    const email=`locked-${randomUUID()}@example.test`;
+    expect(await (await send(email)).json()).toEqual({sent:true});
+    expect(await (await send(email)).json()).toEqual({sent:true});
+    const incorrect=["000000","000001","000002"].find(code=>!deliveries.get(email)!.includes(code))!;
+    for(let attempt=0;attempt<5;attempt++)expect((await verify(email,incorrect)).status()).toBe(403);
+    await db.connect();
+    const challenges=async()=>(await db.query("select id,expires_at from email_code_deliveries where email=$1 order by expires_at,id",[email])).rows;
+    const before=await challenges();
+    for(let attempt=0;attempt<3;attempt++){
+      const locked=await send(email);
+      expect(locked.status()).toBe(429);
+      expect(await locked.json()).toEqual({error:"Too many attempts, try again in 10 minutes."});
+    }
+    expect(deliveries.get(email)).toHaveLength(2);
+    expect(await challenges()).toEqual(before);
+    await db.query("update email_code_deliveries set expires_at=now()-interval '1 second' where email=$1",[email]);
+    expect(await (await send(email)).json()).toEqual({sent:true});
+    expect(deliveries.get(email)).toHaveLength(3);
+    expect((await verify(email,deliveries.get(email)![2])).status()).toBe(200);
   }finally{
     await request?.dispose();
+    await db.end();
     server.kill();
     provider.close();
   }

@@ -15,17 +15,18 @@ export const token = () => randomBytes(32).toString("base64url");
 export function isDemoEmail(email: string) {
   return process.env.IRON_DEMO === "1" && demoAthletes.some((athlete) => athlete.email === email);
 }
-export async function throttle(bucket: string, max: number, windowMs: number) {
-  const { rows:[row] } = await db.query(
+export async function throttle(bucket: string, max: number, windowMs: number, client:Pick<typeof db,"query">=db) {
+  const { rows:[row] } = await client.query(
     `insert into auth_limits(bucket,time_window) values($1,$2) on conflict(bucket,time_window)
      do update set hits=auth_limits.hits+1 returning hits`, [digest(bucket),Math.floor(now().getTime()/windowMs)]);
   if(row.hits > max) throw new Problem(429,"Too many requests. Try again later.");
 }
+const maxCodeTries=5;
 export async function sendCode(email: string) {
   if(!emailLoginAvailable())throw new Problem(503,"Email delivery is unavailable.");
-  await throttle(`email:${email}`,5,3600000);
   const makeCode=()=>String(randomInt(0,1000000)).padStart(6,"0");
   if(process.env.IRON_EMAIL_MODE==="sandbox"){
+    await throttle(`email:${email}`,5,3600000);
     const code=makeCode();
     await transaction(async client=>{
       await client.query(
@@ -44,9 +45,15 @@ export async function sendCode(email: string) {
       `insert into email_codes(email,digest,expires_at) values($1,'',$2)
        on conflict(email) do update set email=excluded.email returning digest,expires_at,tries`,[email,at]);
     await client.query("delete from email_code_deliveries where email=$1 and expires_at<=$2",[email,at]);
-    const {rows}=await client.query<{digest:string}>("select digest from email_code_deliveries where email=$1",[email]);
+    const {rows}=await client.query<{digest:string;expires_at:Date}>("select digest,expires_at from email_code_deliveries where email=$1",[email]);
     const active=new Set(rows.map(row=>row.digest));
     if(previous.expires_at>at)active.add(previous.digest);
+    if(active.size&&previous.tries>=maxCodeTries){
+      const expires=Math.max(+previous.expires_at,...rows.map(row=>+row.expires_at));
+      const minutes=Math.ceil((expires-+at)/60_000);
+      throw new Problem(429,`Too many attempts, try again in ${minutes} ${minutes===1?"minute":"minutes"}.`);
+    }
+    await throttle(`email:${email}`,5,3600000,client);
     if(!active.size&&previous.tries)await client.query("update email_codes set tries=0 where email=$1",[email]);
     let code:string,hash:string;
     do {
@@ -69,7 +76,7 @@ export async function login(email: string, code: string | null) {
   const verified = await transaction(async (client) => {
     if(code !== null) {
       const { rows:[challenge] } = await client.query("select * from email_codes where email=$1 for update",[email]);
-      if(!challenge||challenge.tries>=5)return null;
+      if(!challenge||challenge.tries>=maxCodeTries)return null;
       const at=now(),hash=digest(email+":"+code);
       if(!(challenge.expires_at>at&&challenge.digest===hash)&&!(await client.query(
         "select 1 from email_code_deliveries where email=$1 and digest=$2 and expires_at>$3",[email,hash,at])).rowCount){
