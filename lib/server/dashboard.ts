@@ -116,12 +116,13 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
     db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]),
     workoutHistory(c,null),
     db.query(`select p.id plan,coalesce(v.session_title,p.title) title,p.author,v.id,v.version,v.starts_on::text,v.weeks,v.weekdays,v.lighter_weeks,v.exercises,v.input_units,
-      exists(select 1 from enrollments e where e.athlete=$2 and e.plan_version=v.id) joined,
+      (e.athlete is not null) joined,coalesce(e.load_overrides_g,'{}') load_overrides_g,
       (select count(*)::int from plan_votes pv join memberships pm on pm.club=pv.club and pm.athlete=pv.athlete and pm.status='active' where pv.plan_version=v.id and pv.support) votes_for,
       (select count(*)::int from plan_votes pv join memberships pm on pm.club=pv.club and pm.athlete=pv.athlete and pm.status='active' where pv.plan_version=v.id and not pv.support) votes_against,
       (select support from plan_votes pv where pv.plan_version=v.id and pv.athlete=$2) my_vote
       from plans p join memberships m on m.club=p.club and m.athlete=p.author and m.status='active'
-      join plan_versions v on v.plan=p.id where p.club=$1 order by v.created_at desc,v.version desc limit 50`,[c.id,c.athlete]),
+      join plan_versions v on v.plan=p.id left join enrollments e on e.plan_version=v.id and e.athlete=$2
+      where p.club=$1 order by v.created_at desc,v.version desc limit 50`,[c.id,c.athlete]),
     db.query(`select t.*, f.template is not null favorite from templates t join memberships m on m.club=t.club and m.athlete=t.athlete and m.status='active'
       left join favorites f on f.template=t.id and f.athlete=$2 where t.club=$1 and (t.athlete=$2 or t.visibility='club') order by favorite desc,t.name limit 60`,[c.id,c.athlete]),
     db.query(`select o.id,o.athlete,a.name,o.metric,o.protocol,o.value,o.visibility,o.performed_at,

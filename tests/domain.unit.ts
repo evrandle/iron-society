@@ -1,6 +1,6 @@
 import { describe,expect,it } from "vitest";
 import { competitionRanks,estMax,fromGrams,fromMillimeters,goalProgress,intervalSeconds,roundLoad,toGrams,toMillimeters,weekBounds } from "../lib/domain";
-import { type SetRow } from "../lib/training";
+import { exerciseUnits,formatTrainingLoad,type SetRow } from "../lib/training";
 import { summarize } from "../lib/workout-math";
 import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
@@ -47,6 +47,15 @@ describe("training calculation contract",()=>{
   });
 });
 describe("training utilities",()=>{
+  it("formats metric loads to one decimal place without rounding the stored prescription",()=>{
+    const movement={name:"Press",kind:"strength",sets:3,reps:5,load:100,rest:60} as const;
+    const converted=exerciseUnits(movement,"imperial","metric");
+    expect(converted.load).toBe(45.359);
+    expect(formatTrainingLoad(converted.load!,"metric")).toBe("45.4 kg");
+    expect(formatTrainingLoad(60,"metric")).toBe("60 kg");
+    expect(formatTrainingLoad(0,"metric")).toBe("0 kg");
+    expect(formatTrainingLoad(62.5,"imperial")).toBe("62.5 lb");
+  });
   it("maps quoted CSV columns and retains work and warm-up rows",()=>{
     const csv='exercise,title,date,kind,reps,load,type,units\nBench press,"Monday, upper",2025-01-03,strength,5,135,warmup,lb\nBench press,"Monday, upper",2025-01-03,strength,5,225,work,lb\nRun,Thursday,2025-01-05,cardio,,,,kg';
     const result=parseWorkouts({csv,mapping:autoMapping(parseCSV(csv)[0])},"2025-01-06");
