@@ -1,15 +1,49 @@
 "use client";
-import { useEffect,useState } from "react";
+import { useEffect,useId,useState } from "react";
 import { DateTime } from "luxon";
 import { api,APIError } from "@/lib/client";
 import { fromGrams,fromMillimeters } from "@/lib/domain";
 import { formatTrainingLoad } from "@/lib/training";
-import type { Action,Club,Dashboard,Feed,Occurrence,Profile } from "@/lib/view";
+import type { Action,Club,Dashboard,Feed,FeedItem,Occurrence,Profile } from "@/lib/view";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,useRevealHeading,value } from "./common";
 
 type Shared={data:Dashboard;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
+function ActivityPost({item,club,profile,action}:{item:FeedItem;club:Club;profile:Profile;action:Action}) {
+  const [expanded,setExpanded]=useState(false),[draft,setDraft]=useState(""),[error,setError]=useState("");
+  const thread=useId();
+  function feedback(name:string,body:object) {
+    setError("");
+    void action(name,body).catch(e=>setError(e.message));
+  }
+  const unit=profile.units==="metric";
+  const totals=[
+    Number(item.volume_g)>0&&`${formatNumber(fromGrams(Number(item.volume_g),profile.units))} ${unit?"kg":"lb"} lifted`,
+    Number(item.distance_mm)>0&&`${formatNumber(fromMillimeters(Number(item.distance_mm),profile.units),2)} ${unit?"km":"mi"}`
+  ].filter(Boolean);
+  return <article className="post">
+    <div className="avatar post-avatar">{item.initials||initials(item.name)}</div><div className="post-content">
+      <div className="post-top"><strong>{item.name}</strong><span>{dayLabel(item.performed_at)}</span></div>
+      <p>{item.title}</p>{totals.length>0&&<div className="meta">{totals.join(" · ")}</div>}
+      {item.prs.length>0&&<span className="tag record"><Icon name="record" size={14}/> Personal record · {item.prs.join(", ").replaceAll("-"," ")}</span>}
+      <div className="post-controls">
+        <button className={item.reacted?"reaction reacted":"reaction"} aria-pressed={item.reacted} aria-label={`Applaud · ${item.reactions} reactions`} onClick={()=>feedback("react",{id:item.id,on:!item.reacted})}><Icon name="applaud" size={15}/>{item.reactions}</button>
+        <button className="comment-toggle" aria-expanded={expanded} aria-controls={thread} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?"down":"arrow"} size={14}/>Comments ({item.comments.length})</button>
+      </div>
+      <div id={thread} hidden={!expanded} className="comment-thread">
+        {item.comments.map(comment=><p key={comment.id}><strong>{comment.name}</strong> {comment.body}{(comment.athlete===profile.id||club.role!=="member")&&<button className="text-button" onClick={()=>feedback("remove-comment",{id:comment.id})}>Delete</button>}</p>)}
+        <Form label="Post" submit={async d=>{
+          const submitted=draft;
+          await action("comment",{id:item.id,body:value(d,"comment")});
+          setDraft(current=>current===submitted?"":current);
+        }}><label>Comment<input name="comment" value={draft} onChange={e=>setDraft(e.target.value)} required maxLength={1000}/></label></Form>
+      </div>
+      {error&&<p className="error" role="alert">{error}</p>}
+    </div>
+  </article>;
+}
 export function Home({data,club,profile,action,start}:Shared&{club:Club}){
   const [older,setOlder]=useState<Feed|null>(null),[cursor,setCursor]=useState(""),[error,setError]=useState("");
+  const [pageRevision,setPageRevision]=useState(0);
   useEffect(()=>{
     if(!cursor)return;
     let active=true;
@@ -17,7 +51,12 @@ export function Home({data,club,profile,action,start}:Shared&{club:Club}){
     reload();
     const poll=setInterval(reload,8000);
     return()=>{active=false;clearInterval(poll);};
-  },[club.id,cursor]);
+  },[club.id,cursor,pageRevision]);
+  const updateActivity:Action=async(name,body)=>{
+    const result=await action(name,body);
+    if(cursor)setPageRevision(revision=>revision+1);
+    return result as never;
+  };
   const upcoming=data.occurrences.filter(item=>item.mine&&item.due>=data.today&&item.status==="scheduled"&&!item.completed);
   const today=upcoming.find(item=>item.due===data.today);
   const tomorrow=upcoming.find(item=>item.due>data.today);
@@ -25,7 +64,7 @@ export function Home({data,club,profile,action,start}:Shared&{club:Club}){
   const lifting=formatNumber(fromGrams(Number(data.totals.volume),profile.units));
   const distance=formatNumber(fromMillimeters(Number(data.totals.distance),profile.units),1);
   const feed=cursor?older?.items??[]:data.activity.items;
-  const next=older?older.next:data.activity.next;
+  const next=cursor?older?.next:data.activity.next;
   const firstName=profile.name.split(" ")[0];
   return <>
     <Header kicker={`${dayLabel(data.today,"cccc, LLLL d").toUpperCase()}  /  TRAIN TOGETHER`} title={`Welcome back, ${firstName}.`} description="Good company. Honest work." action={<Link href="/calendar" className="button"><Icon name="calendar" size={17}/>View calendar</Link>}/>
@@ -48,15 +87,9 @@ export function Home({data,club,profile,action,start}:Shared&{club:Club}){
     </tbody></table></details>
     <div className="home-columns">
       <section><div className="section-line"><div><span className="eyebrow">THE CLUBHOUSE</span><h2>Club activity</h2></div><span className="tag"><i/> LIVE FEED</span></div>
-        <div className="card feed">{feed.length?feed.map(item=><article className="post" key={item.id}>
-          <div className="avatar post-avatar">{item.initials||initials(item.name)}</div><div className="post-content">
-            <div className="post-top"><strong>{item.name}</strong><span>{dayLabel(item.performed_at)}</span></div>
-            <p>{item.title}</p><div className="meta">{Number(item.volume_g)>0&&`${formatNumber(fromGrams(Number(item.volume_g),profile.units))} ${profile.units==="metric"?"kg":"lb"} lifted`}{Number(item.distance_mm)>0&&` · ${formatNumber(fromMillimeters(Number(item.distance_mm),profile.units),2)} ${profile.units==="metric"?"km":"mi"}`}</div>
-            {item.prs.length>0&&<span className="tag record"><Icon name="record" size={14}/> Personal record · {item.prs.join(", ").replaceAll("-"," ")}</span>}
-            <div className="post-controls"><button className={item.reacted?"reaction reacted":"reaction"} aria-pressed={item.reacted} aria-label={`Applaud · ${item.reactions} reactions`} onClick={()=>void action("react",{id:item.id,on:!item.reacted}).then(result=>{if(older)setOlder({...older,items:older.items.map(entry=>entry.id===item.id?{...entry,reacted:!entry.reacted,reactions:entry.reactions+(entry.reacted?-1:1)}:entry)});return result;}).catch(e=>setError(e.message))}><Icon name="record" size={15}/>{item.reactions}</button>
-            <details><summary>Comments ({item.comments.length})</summary>{item.comments.map(comment=><p key={comment.id}><strong>{comment.name}</strong> {comment.body}{(comment.athlete===profile.id||club.role!=="member")&&<button className="text-button" onClick={()=>void action("remove-comment",{id:comment.id}).catch(e=>setError(e.message))}>Delete</button>}</p>)}<Form label="Post" submit={d=>action("comment",{id:item.id,body:value(d,"comment")})}><label>Comment<input name="comment" required maxLength={1000}/></label></Form></details></div>
-          </div>
-        </article>):<Empty>{cursor?"No shared workouts on this page.":"No shared workouts yet. Finish a workout and share it to get the conversation started."}</Empty>}
+        <div className="card feed">{cursor&&!older?<div className="empty" role="status">Loading older activity…</div>:feed.length?
+          feed.map(item=><ActivityPost key={item.id} item={item} club={club} profile={profile} action={updateActivity}/>):
+          <Empty>{cursor?"No shared workouts on this page.":"No shared workouts yet. Finish a workout and share it to get the conversation started."}</Empty>}
         {cursor&&<button className="button feed-more" onClick={()=>{setOlder(null);setCursor("");}}>Back to latest activity</button>}
         {next&&<button className="button feed-more" onClick={()=>{setOlder(null);setCursor(next);}}>Load older activity</button>}</div>
       </section>

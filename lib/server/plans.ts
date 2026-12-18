@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
-import { date, exercises, exerciseUnits, sharing, slug, uuid, type Exercise } from "../training";
+import { date, exercises, exerciseUnits, liftMetric, planLifts, sharing, slug, uuid, type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -63,10 +63,12 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
       where e.athlete=$1 and v.plan=$2 order by v.version desc limit 1`,[c.athlete,plan.plan]);
     const upgrading=!!prior&&prior.version<plan.version;
     if((prior&&prior.version>plan.version)||upgrading&&!replaceFuture) throw new Problem(409,"Review the changes and confirm replacing future occurrences.");
-    const lifts=(plan.exercises as Exercise[]).filter(row=>row.kind==="strength");
-    const personalLoads=Object.fromEntries(lifts.flatMap(({name})=>{
-      const key=slug(name);
-      const grams=Object.hasOwn(overrides,key)?overrides[key]===null?undefined:toGrams(overrides[key],mode):prior?.load_overrides_g[key];
+    const lifts=planLifts(plan.exercises as Exercise[]);
+    const keysByIndex=new Map(lifts.map(({index,key})=>[index,key]));
+    const personalLoads=Object.fromEntries(lifts.flatMap(({name,index,key})=>{
+      const slugKey=slug(name);
+      const override=Object.hasOwn(overrides,index)?overrides[index]:Object.hasOwn(overrides,slugKey)?overrides[slugKey]:undefined;
+      const grams=override===undefined?prior?.load_overrides_g[key]:override===null?undefined:toGrams(override,mode);
       return typeof grams==="number"?[[key,grams]]:[];
     }));
     const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version,load_overrides_g) values($1,$2,$3,$4) on conflict do nothing",[c.id,c.athlete,id,JSON.stringify(personalLoads)]);
@@ -79,10 +81,10 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
         where v.id=o.plan_version and v.plan=$3 and o.club=$1 and o.athlete=$2 and o.due >= $4 and o.original_due >= $4
         and o.status='scheduled' and not o.overridden and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
       [c.id,c.athlete,plan.plan,todayFor(c)]);
-      const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original)=>{
+      const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original,index)=>{
         const item=exerciseUnits(original,plan.input_units,mode);
-        const key=slug(item.name);
-        if(item.kind==="strength"&&Object.hasOwn(personalLoads,key)) return {...item,load:Number(fromGrams(personalLoads[key],mode).toFixed(3)),source:"Manual override"};
+        const key=keysByIndex.get(index);
+        if(key!==undefined&&Object.hasOwn(personalLoads,key)) return {...item,load:Number(fromGrams(personalLoads[key],mode).toFixed(3)),source:"Manual override"};
         if(item.kind==="cardio" && item.paceFraction && item.distance) {
           const {rows:[reference]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2
             and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);
@@ -94,7 +96,7 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
         if(item.kind!=="strength" || !item.fraction) return item;
         const {rows:[latest]}=await client.query(
           `select value,performed_at from observations where club=$1 and athlete=$2 and metric=$3 and protocol='estimated-v1'
-           and performed_at<=$4 order by performed_at desc,value desc limit 1`,[c.id,c.athlete,key,now()]);
+           and performed_at<=$4 order by performed_at desc,value desc limit 1`,[c.id,c.athlete,liftMetric(item.name),now()]);
         const age=latest?Math.floor((+now()-+latest.performed_at)/86400000):Infinity;
         if(age>90) return {...item,load:undefined,source:"No recent estimate • enter a manual load"};
         return {...item,load:roundLoad(fromGrams(Number(latest.value),mode),item.fraction,mode==="metric"?2.5:5),

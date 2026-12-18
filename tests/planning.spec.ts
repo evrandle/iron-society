@@ -114,8 +114,8 @@ for(const viewport of [{width:360,height:800,name:"mobile"},{width:1440,height:9
       await diff.scrollIntoViewIfNeeded();
       await capture("v2-diff");
       await v2.getByText("Set personal loads",{exact:true}).click();
-      await expect(v2.getByLabel("Bench press (kg)",{exact:true})).toHaveValue("61.235");
-      const deadlift=v2.getByLabel("Deadlift (kg)",{exact:true});
+      await expect(v2.getByLabel("1. Bench press (kg)",{exact:true})).toHaveValue("61.235");
+      const deadlift=v2.getByLabel("2. Deadlift (kg)",{exact:true});
       await expect(deadlift).not.toHaveValue("");
       await deadlift.scrollIntoViewIfNeeded();
       await capture("v2-prefilled");

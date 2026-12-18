@@ -44,6 +44,17 @@ export function formatTrainingLoad(load:number,mode:Draft["units"]) {
 }
 export const defaultExercises: Exercise[] = [{ name:"Bench press", kind:"strength", sets:3,reps:5,load:225,rest:120 }];
 export const slug = (name: string) => name.toLowerCase().trim().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+export function planLifts(rows:Exercise[]){
+  const counts=new Map<string,number>();
+  return rows.flatMap((row,index)=>{
+    if(row.kind!=="strength") return [];
+    const name=slug(row.name), ordinal=(counts.get(name)??0)+1;
+    counts.set(name,ordinal);
+    return [{index,name:row.name,key:ordinal===1?name:`${name}:${ordinal}`}];
+  });
+}
+const liftAliases:Record<string,string>={"strict-overhead-press":"overhead-press","strict-pull-ups":"strict-pull-up","consecutive-push-ups":"push-up"};
+export const liftMetric=(name:string)=>{const key=slug(name);return Object.hasOwn(liftAliases,key)?liftAliases[key]:key;};
 export const standards = {
   "bench-press": { name:"Bench press", protocol:"estimated-v1", type:"load", direction:1 },
   "back-squat": { name:"Back squat", protocol:"estimated-v1", type:"load", direction:1 },

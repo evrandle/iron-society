@@ -70,9 +70,9 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     }
     const current=DateTime.fromJSDate(now(),{zone:c.timezone});
     if(input.date && input.date>current.toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
-    const stamp=input.date?DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12}):current;
+    const stamp=input.date&&input.date!==current.toISODate()?DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12}):current;
     const {rows:[row]}=await client.query(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,started_at)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),now()]);
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),current.toJSDate()]);
     await remember(client,c,input.operation,"start",row);
     return row;
   });
@@ -107,7 +107,7 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     if(!input.draft.rows.some(set=>set.done && (set.kind==="strength"?set.reps>0:set.seconds>0))) throw new Problem(400,"Complete at least one set or cardio segment first.");
     const dateInput="date" in input?input.date:undefined;
     if(dateInput&&dateInput>DateTime.fromJSDate(now(),{zone:row.timezone}).toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
-    const when=dateInput?DateTime.fromISO(dateInput,{zone:row.timezone}).set({hour:12}).toJSDate():row.performed_at;
+    const when=dateInput&&dateInput!==row.local_date?DateTime.fromISO(dateInput,{zone:row.timezone}).set({hour:12}).toJSDate():row.performed_at;
     const {rows:[saved]}=await client.query(`update workouts set status='completed', finished_at=coalesce(finished_at,$2),
       visibility=$3,draft=$4,note=$5,volume_g=$6,distance_mm=$7,version=version+1,title=$8,performed_at=$9,local_date=$10 where id=$1
       returning id,version,visibility,volume_g,distance_mm`,
