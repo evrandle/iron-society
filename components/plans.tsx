@@ -1,8 +1,7 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/client";
-import { fromGrams } from "@/lib/domain";
-import { defaultExercises,exerciseUnits,formatTrainingLoad,planLifts,type Exercise } from "@/lib/training";
+import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,planLifts,type Exercise } from "@/lib/training";
 import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
 import CsvImport from "./csv-import";
@@ -24,7 +23,7 @@ export function Train({data,club,profile,action,start}:Props){
       const prior=data.plans.filter(row=>row.plan===plan.plan&&row.version<plan.version&&row.joined).sort((a,b)=>b.version-a.version)[0];
       const loads=planLifts(plan.exercises).map(({index,name,key})=>{
         const grams=prior?.load_overrides_g[key];
-        return {index,name,initial:typeof grams==="number"?String(Number(fromGrams(grams,profile.units).toFixed(3))):""};
+        return {index,name,initial:typeof grams==="number"?String(personalLoadInUnits(grams,profile.units)):""};
       });
       return <details className="list-row plan-row" key={plan.id}><summary><strong>{plan.title} · v{plan.version}</strong><small>{plan.weeks} weeks · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")} {plan.joined?" · Joined":""}</small></summary><p>Starts {dayLabel(plan.starts_on)}. Publishing a new version never updates earlier occurrences automatically.</p>
       {plan.exercises.map((row,i)=><div className="plan-exercise" key={i}>{row.name} · {row.kind==="cardio"?`${row.sets} segment(s)`:`${row.sets} × ${row.reps}${row.repsMax?`–${row.repsMax}`:""}`}{row.fraction?` · ${row.fraction*100}% of estimated max`:""}</div>)}

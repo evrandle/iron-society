@@ -121,6 +121,32 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   expect((await state(owner,club)).occurrences.some(x=>x.mine&&x.prescription?.exercises[0].reps===6)).toBe(true);
   expect((await state(member,club)).occurrences.filter(x=>x.mine).every(x=>x.prescription?.exercises[0].reps===5)).toBe(true);
 });
+test("a carried-over metric load stays loggable after switching to pounds",async({playwright,baseURL})=>{
+  const owner=await playwright.request.newContext({baseURL});
+  const {actor}=await auth(owner,alex);
+  const updateUnits=(units:Draft["units"])=>ok(owner.post("/api/profile",{data:{...actor!,units}}));
+  try {
+    const club=await newClub(owner);
+    const today=(await state(owner,club)).today;
+    const input={title:"Heavy test",start:today,weeks:1,weekdays:[1,2,3,4,5,6,7],
+      exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:1,rest:90}]};
+    await updateUnits("metric");
+    const v1=await ok<{id:string}>(mutation(owner,"publish",club,input));
+    await ok(mutation(owner,"join-plan",club,{id:v1.id,overrides:{"0":1000}}));
+    const plan=(await state(owner,club)).plans.find(x=>x.id===v1.id)!.plan;
+    await updateUnits("imperial");
+    const v2=await ok<{id:string}>(mutation(owner,"publish",club,{...input,plan,expectedVersion:1}));
+    const [occurrence]=await ok<{id:string}[]>(mutation(owner,"join-plan",club,{id:v2.id,replaceFuture:true}));
+    const started=await ok<{id:string}>(mutation(owner,"start",club,{occurrence:occurrence.id,title:input.title,units:"imperial",operation:randomUUID()}));
+    const fresh=await workout(owner,club,started.id);
+    expect(fresh.draft.rows.map(row=>row.load)).toEqual([2000]);
+    await ok(mutation(owner,"finish",club,{id:fresh.id,version:fresh.version,operation:randomUUID(),visibility:"private",
+      draft:{...fresh.draft,rows:fresh.draft.rows.map(row=>({...row,done:true}))}}));
+  } finally {
+    await updateUnits(actor!.units);
+    await owner.dispose();
+  }
+});
 test("scheduled team RSVP, privacy-safe CSV import, and account deletion",async({playwright,baseURL})=>{
   const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));
   await Promise.all([auth(owner,alex),auth(outsider,eli)]);

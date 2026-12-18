@@ -5,6 +5,7 @@ export const units = z.enum(["imperial","metric"]);
 export const sharing = z.enum(["club","private"]);
 export const uuid = z.uuid();
 export const date = z.iso.date();
+const maxSetLoad = 2000;
 export const exercises = z.array(z.object({
   name: z.string().trim().min(1).max(100), kind: z.enum(["strength","cardio"]),
   sets: z.number().int().min(1).max(20).default(3), reps: z.number().int().min(1).max(200).default(5),
@@ -20,7 +21,7 @@ export const exercises = z.array(z.object({
 export const setRow = z.object({
   id: uuid, exercise: z.string().trim().min(1).max(100), kind: z.enum(["strength","cardio"]),
   type: z.enum(["work","warmup","tested"]), done: z.boolean(),
-  load: z.number().min(0).max(2000), reps: z.number().int().min(0).max(200),
+  load: z.number().min(0).max(maxSetLoad), reps: z.number().int().min(0).max(200),
   distance: z.number().min(0).max(1000), seconds: z.number().min(0).max(86400),
   rest: z.number().int().min(0).max(3600), effort: z.number().min(0).max(10).optional(),
   indoor: z.boolean().optional(), elevation: z.number().min(-10000).max(100000).optional(),
@@ -41,6 +42,9 @@ export function exerciseUnits(item:Exercise,from:string,to:string):Exercise {
 }
 export function formatTrainingLoad(load:number,mode:Draft["units"]) {
   return mode==="metric"?`${Number(load.toFixed(1))} kg`:`${load} lb`;
+}
+export function personalLoadInUnits(grams:number,mode:string) {
+  return Math.min(maxSetLoad,Number(fromGrams(grams,mode).toFixed(3)));
 }
 export const defaultExercises: Exercise[] = [{ name:"Bench press", kind:"strength", sets:3,reps:5,load:225,rest:120 }];
 export const slug = (name: string) => name.toLowerCase().trim().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");

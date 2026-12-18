@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
-import { date, exercises, exerciseUnits, liftMetric, planLifts, sharing, slug, uuid, type Exercise } from "../training";
+import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, sharing, slug, uuid, type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -84,7 +84,7 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
       const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original,index)=>{
         const item=exerciseUnits(original,plan.input_units,mode);
         const key=keysByIndex.get(index);
-        if(key!==undefined&&Object.hasOwn(personalLoads,key)) return {...item,load:Number(fromGrams(personalLoads[key],mode).toFixed(3)),source:"Manual override"};
+        if(key!==undefined&&Object.hasOwn(personalLoads,key)) return {...item,load:personalLoadInUnits(personalLoads[key],mode),source:"Manual override"};
         if(item.kind==="cardio" && item.paceFraction && item.distance) {
           const {rows:[reference]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2
             and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);
