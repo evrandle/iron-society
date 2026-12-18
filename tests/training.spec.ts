@@ -450,6 +450,40 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await fresh.close();
 });
 
+test("Keep my draft preserves the offline Start and Finish times after a version conflict",async({page})=>{
+  await auth(page.request,eli);
+  const club=await newClub(page.request);
+  const draft=await ok<{id:string}>(mutation(page.request,"start",club,{title:"Offline timing conflict",units:"imperial",
+    operation:randomUUID(),deferStart:true,exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
+  try {
+    await page.goto(`/train/session/${draft.id}`);
+    await expect(page.getByText("Offline logging ready")).toBeVisible();
+    await page.context().setOffline(true);
+    const startedAt=new Date(Date.now()-120_000);
+    const finishedAt=new Date(+startedAt+60_000);
+    await page.clock.setFixedTime(startedAt);
+    await page.getByRole("button",{name:"Start",exact:true}).click();
+    await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+    await page.clock.setFixedTime(finishedAt);
+    await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+    await page.getByRole("button",{name:"Confirm Finish"}).click();
+    await expect(page.getByRole("heading",{name:"Finish queued"})).toBeVisible();
+    const server=await workout(page.request,club,draft.id);
+    await ok(mutation(page.request,"draft",club,{id:draft.id,version:server.version,draft:{...server.draft,note:"Another device"}}));
+    await page.context().setOffline(false);
+    await expect(page.getByRole("heading",{name:"Draft conflict"})).toBeVisible();
+    await page.getByRole("button",{name:"Keep my draft"}).click();
+    await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+    const saved=await workout(page.request,club,draft.id);
+    expect(saved.started_at).toBe(startedAt.toISOString());
+    expect(saved.finished_at).toBe(finishedAt.toISOString());
+    expect(saved.draft.rows[0].done).toBe(true);
+  } finally {
+    await page.context().setOffline(false);
+    if((await workout(page.request,club,draft.id)).status==="active")await ok(mutation(page.request,"discard",club,{id:draft.id}));
+  }
+});
+
 test("unsynced Finish survives cancelled sign-out and can correct a conflicting completion",async({page,browser,baseURL})=>{
   const second=await browser.newContext({baseURL});
   const actor=await auth(second.request,eli);

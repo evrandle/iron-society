@@ -77,13 +77,13 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
   const active=model?.workout.status==="active";
   useEffect(()=>{if(active&&navigator.onLine) void prepareOffline().then(setOfflineReady);},[active]);
 
-  const rejectStart=useCallback(async(error:unknown,requested?:string)=>{
+  const clearBlockedStart=useCallback(async(error:unknown,requested?:string)=>{
     const item=current.current;
-    if(!requested||requested!==item?.startRequestedAt||!(error instanceof APIError)||error.status<400||error.status>=500)return false;
+    if(!requested||requested!==item?.startRequestedAt||!(error instanceof APIError)||error.status!==409||
+      !(error.details as {activeWorkout?:string}|undefined)?.activeWorkout)return;
     await persist({...item,startRequestedAt:undefined,pending:undefined,
       draft:{...item.draft,restEnd:null,pausedAt:null,pausedMs:0},dirty:true});
     setFinishing(false);
-    return true;
   },[persist]);
   const complete=useCallback(async () => {
     const pending=current.current;
@@ -97,13 +97,13 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
       track({...pending,workout:finished,draft:clean,dirty:false,startRequestedAt:undefined,pending:undefined});setFinishing(false);
       await local("delete",id).catch(()=>undefined);void refresh().catch(()=>undefined);
     } catch(e) {
-      const rejected=await rejectStart(e,pending.startRequestedAt);
+      await clearBlockedStart(e,pending.startRequestedAt);
       if(e instanceof APIError&&e.status===409) {
         setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
-      } else if(!rejected&&e instanceof APIError && e.status===400) await persist({...pending,pending:undefined});
+      } else if(e instanceof APIError && e.status===400) await persist({...pending,pending:undefined});
       setError((e as Error).message);
     } finally {saving.current=false;setBusy(false);}
-  },[club.id,id,persist,refresh,rejectStart,track]);
+  },[club.id,id,persist,refresh,clearBlockedStart,track]);
   useEffect(()=>{
     if(offline||!model?.dirty||conflict||!active) return;
     if(model.pending) { queueMicrotask(()=>void complete());return; }
@@ -119,13 +119,13 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
         if(next) await persist({...next,startRequestedAt:saved.started_at?undefined:next.startRequestedAt,
           dirty:next.draft!==snapshot.draft||(!saved.started_at&&!!next.startRequestedAt)||!!next.pending,workout:{...next.workout,...saved}});
       } catch(e) {
-        await rejectStart(e,snapshot.startRequestedAt);
+        await clearBlockedStart(e,snapshot.startRequestedAt);
         if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
         if(navigator.onLine) setError((e as Error).message);
       } finally {saving.current=false;}
     },model.startRequestedAt?0:650);
     return()=>clearTimeout(timer);
-  },[active,club.id,complete,conflict,id,model,offline,persist,rejectStart]);
+  },[active,club.id,complete,conflict,id,model,offline,persist,clearBlockedStart]);
   if(!model) return <State title={denied?"Workout unavailable":error?"Could not load the workout":"Opening your workout…"}>{error&&<p>{error}</p>}{error&&<button className="button" onClick={()=>void load()}>Try again</button>}<Link href="/train" className="button">Back to Train</Link></State>;
   const {workout,draft:details,pending}=model;
   const startedAt=workout.started_at??model.startRequestedAt??null;
