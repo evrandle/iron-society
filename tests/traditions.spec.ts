@@ -81,6 +81,9 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
     for(const a of [bea,cal])await read(action(a.context,combine,"enter"));
     await db.query("update club_events set starts=$2,ends=$2 where id=$1",[combine,today]);
     const attempt={operation:randomUUID(),athlete:bea.id,discipline:"Mile",value:410};
+    const invalid=await action(owner,combine,"attempt",{...attempt,operation:randomUUID(),value:0});
+    expect(invalid.status()).toBe(400);
+    expect(await invalid.json()).toMatchObject({error:"Timed results must be positive."});
     await read(action(owner,combine,"attempt",attempt));
     await read(action(owner,combine,"attempt",attempt));
     const second={...attempt,operation:randomUUID(),athlete:cal.id,value:425};

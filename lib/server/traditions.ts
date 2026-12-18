@@ -90,6 +90,7 @@ export async function changeClubEvent(c:ClubContext,input:z.infer<typeof eventsA
       const checklist=r.kind==="challenge"&&r.measure.mode==="checklist"&&r.measure.items.includes(input.discipline)&&input.athlete===c.athlete&&input.value===1;
       const judge=r.kind==="combine"&&(staff(c)||r.judges.includes(c.athlete));
       if(!checklist&&(!item||!judge))throw new Problem(403,"An authorized judge must record that attempt.");
+      if(item?.direction===-1&&Number(input.value.toFixed(8))<=0)throw new Problem(400,"Timed results must be positive.");
       if(today<event.starts||today>event.ends)throw new Problem(409,"The event is not in progress.");
       const {rows:[old]}=await client.query<Attempt>("select id,event,athlete,judge,discipline,value::float8 from club_event_attempts where club=$1 and id=$2",
         [c.id,input.operation]);
@@ -198,7 +199,7 @@ export async function clubTraditions(c:ClubContext){
         const peers=applied.filter(peer=>peer.division===p.division);
         details=r.disciplines.map(d=>{
           const values=peers.map(peer=>{
-            const valid=logs.filter(a=>a.athlete===peer.athlete&&a.discipline===d.name&&shared(a)).map(a=>a.value*d.direction);
+            const valid=logs.filter(a=>a.athlete===peer.athlete&&a.discipline===d.name&&shared(a)&&(d.direction!==-1||a.value>0)).map(a=>a.value*d.direction);
             return valid.length?Math.max(...valid):null;
           });
           const i=peers.indexOf(p),value=values[i];
