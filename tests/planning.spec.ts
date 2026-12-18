@@ -59,6 +59,25 @@ test("same-title previews stay bound to their placement and record the week of S
   }
 });
 
+test("Train offers Resume for both standalone drafts",async({page})=>{
+  await read(page.request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const {id:club}=await read<{id:string}>(page.request.post("/api/create-club",{data:{name:`Quick log drafts ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const post=(name:string,data:object)=>page.request.post(`/api/${name}?club=${club}`,{data});
+  const drafts=await Promise.all(["Draft A","Draft B"].map(async title=>({title,...await read<{id:string}>(post("start",{title,units:"imperial",operation:randomUUID(),deferStart:true}))})));
+  try{
+    await page.goto(`/home/club/${club}`);
+    await expect(page.getByRole("heading",{name:"Welcome back, Alex."})).toBeVisible();
+    await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Train",exact:true}).click();
+    const list=page.getByRole("region",{name:"Unfinished workouts"});
+    for(const draft of drafts)await expect(list.getByRole("link",{name:`Resume ${draft.title}`,exact:true})).toHaveAttribute("href",`/train/session/${draft.id}`);
+    await list.getByRole("link",{name:"Resume Draft A",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Draft A",exact:true})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Start",exact:true})).toBeVisible();
+  }finally{
+    await Promise.all(drafts.map(draft=>read(post("discard",{id:draft.id}))));
+  }
+});
+
 test("Home designer saves a template and places flexible workouts with safe calendar edits",async({page,playwright,baseURL})=>{
   await page.setViewportSize({width:360,height:800});
   const client=page.request;

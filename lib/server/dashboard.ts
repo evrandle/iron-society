@@ -129,7 +129,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
         join memberships host on (host.club,host.athlete)=(g.club,g.host) and host.status='active' where g.id=o.group_workout)
         or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null))
       order by o.due,o.id limit 300`,[c.id,c.athlete,start,end]),
-    db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active' order by (started_at is not null) desc,performed_at desc,id limit 1",[c.id,c.athlete]),
+    db.query("select id,title,local_date::text,started_at is not null started from workouts where club=$1 and athlete=$2 and status='active' order by (started_at is not null) desc,performed_at desc,id",[c.id,c.athlete]),
     workoutHistory(c,null),
     db.query(`select p.id plan,coalesce(v.session_title,p.title) title,p.author,v.id,v.version,v.starts_on::text,v.weeks,v.weekdays,v.lighter_weeks,v.exercises,v.input_units,
       (e.athlete is not null) joined,coalesce(e.load_overrides_g,'{}') load_overrides_g,
@@ -201,7 +201,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
   for(const {draft} of lastSets.rows) for(const set of draft.rows) {
     if(set.done && set.kind==="strength" && set.type!=="warmup" && !latest[set.exercise]) latest[set.exercise]={load:set.load,reps:set.reps,units:draft.units};
   }
-  return {members:members.rows,occurrences:occurrences.rows,running:running.rows[0]??null,history:own.items,historyNext:own.next,
+  return {members:members.rows,occurrences:occurrences.rows,running:running.rows[0]??null,unfinished:running.rows,history:own.items,historyNext:own.next,
     plans:plans.rows,templates:templates.rows,observations:obs.rows,records:records.rows.filter((item,index,rows)=>rows.findIndex(candidate=>candidate.athlete===item.athlete&&candidate.metric===item.metric&&candidate.protocol===item.protocol)===index),
     goals:goals.rows.map(g=>({...g,progress:g.current===null?0:goalProgress(Number(g.baseline),Number(g.current),Number(g.target))})),
     totals:weekly.rows.reduce((sum,row)=>({workouts:sum.workouts+row.workouts,volume:sum.volume+Number(row.volume),distance:sum.distance+Number(row.distance),
