@@ -47,3 +47,21 @@ test("overlapping upgrades score observations only during the enrolled version's
     ]);
   }finally{await db.end();}
 });
+
+test("Friday adherence credits a Thursday workout rescheduled and completed on Friday",async({request})=>{
+  const {today,post}=await clubFor(request);
+  const monday=DateTime.fromISO(today).startOf("week").minus({weeks:1});
+  const thursday=monday.plus({days:3}).toISODate()!,friday=monday.plus({days:4}).toISODate()!;
+  const {id}=await read<{id:string}>(post("publish",{title:"Thursday lift",start:thursday,weeks:1,weekdays:[4],exercises:[{kind:"strength",name:"Bench Press"}]}));
+  const [{id:occurrence}]=await read<{id:string}[]>(post("join-plan",{id}));
+  await read(post("move",{id:occurrence,due:friday,version:1}));
+  await read(post("start",{operation:randomUUID(),occurrence,date:friday,title:"Friday lift",units:"imperial"}));
+  const db=new pg.Client({connectionString:database});
+  await db.connect();
+  try{
+    const {rows:[workout]}=await db.query<{id:string}>(`update workouts set status='completed' where occurrence=$1 returning id`,[occurrence]);
+    const fridayAnswer=await read<AskView>(post("coaching-ask",{kind:"friday",from:friday,to:friday}));
+    expect(fridayAnswer.rows).toMatchObject([{name:friday,value:1,workout:workout.id}]);
+    expect((await read<AskView>(post("coaching-ask",{kind:"friday",from:thursday,to:thursday}))).rows).toEqual([]);
+  }finally{await db.end();}
+});

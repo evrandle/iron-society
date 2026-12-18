@@ -62,10 +62,10 @@ const bestFact=(rows:Fact[],metric:Fact["metric"])=>{
   return rows.find(r=>r.id===result?.id)??null;
 };
 async function attendance(c:ClubContext,start:DateTime,end:DateTime){
-  const {rows}=await db.query<Attendance>(`select o.id,o.original_due::text due,w.id occurred from occurrences o left join workouts w
+  const {rows}=await db.query<Attendance>(`select o.id,o.due::text,w.id occurred from occurrences o left join workouts w
     on w.occurrence=o.id and w.status='completed' and w.performed_at < $4::date::timestamp at time zone $5
-    where o.club=$1 and o.athlete=$2 and o.status<>'superseded' and o.original_due >= $3 and o.original_due < $4
-    order by o.original_due,o.id`,[c.id,c.athlete,start.toISODate(),end.toISODate(),c.timezone]);
+    where o.club=$1 and o.athlete=$2 and o.status<>'superseded' and o.due >= $3 and o.due < $4
+    order by o.due,o.id`,[c.id,c.athlete,start.toISODate(),end.toISODate(),c.timezone]);
   return rows;
 }
 async function prefs(c:ClubContext){
