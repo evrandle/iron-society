@@ -1,4 +1,5 @@
 import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { DateTime } from "luxon";
 import pg from "pg";
@@ -79,8 +80,8 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await db.query("update seasons set starts_on=$2,ends_on=$3,rules=jsonb_set(rules,'{events,0,due}',to_jsonb($4::text)) where id=$1",[id,first,end,first]);
     await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,first]);
     await testResult(205,start.minus({days:1}).toISODate()!);
-    const negative=await testResult(-10,baseline,"sit-and-reach");
-    await testResult(0,baseline,"sit-and-reach");
+    const negative=await testResult(-3,baseline,"sit-and-reach");
+    const zero=await testResult(0,baseline,"sit-and-reach");
     expect((await change("enroll",{goals:[goal],weeks:[first]},member)).status()).toBe(409);
     expect((await view()).season).toMatchObject({state:"locked",rules:{target:10,version:"iron-competition-1"}});
 
@@ -93,7 +94,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await testResult(208,goalInput.baseline_on);
     await testResult(2000,first,"5k");
     await testResult(1900,start.plus({weeks:1}).toISODate()!,"5k");
-    await testResult(-5,first,"sit-and-reach");
+    await testResult(-1,first,"sit-and-reach");
     await testResult(200,today);
     await testResult(-5,today,"sit-and-reach","private");
     const live=await view();
@@ -102,6 +103,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     expect(live.board[0].scores.improvement).toBeCloseTo((1000*11/205+50+0)/3);
     await db.query("update observations set visibility='private' where id=$1",[negative.id]);
     expect((await view()).board[0].scores.improvement).toBeCloseTo((1000*11/205+50+0)/3);
+    await db.query("update observations set visibility='club' where id=$1",[negative.id]);
     expect(live.board[0].scores.goals).toBeCloseTo(20);
     expect(live.cards.find(card=>card.id===athlete)).toMatchObject({complete:false,coverage:1,rank:null});
     expect((await view(member)).personal.coverage).toBe(2);
@@ -114,6 +116,9 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await db.query("update seasons set review_at=now()-interval '73 hours' where id=$1",[id]);
     await read(change("finalize"));
     const final=await view();
+    const {rows:[snapshot]}=await db.query("select standings from season_snapshots where season=$1 and revision=1",[id]);
+    expect(snapshot.standings[0].evidence.observations).toContain(zero.id);
+    expect(snapshot.standings[0].evidence.observations).not.toContain(negative.id);
     expect(final.season).toMatchObject({state:"final",revision:1});
     expect(final.revisions.map(row=>row.revision)).toEqual([1]);
     expect(final.board[0]).toMatchObject({rank:1,provisional:false,scores:{adherence:100,challenges:100}});
@@ -139,5 +144,85 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
   }finally{
     await db.end();
     await member.dispose();
+  }
+});
+
+test("Thursday plan upgrades move a frozen session to Friday but keep unreplaced commitments in adherence",async({playwright})=>{
+  const database=process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society";
+  const db=new pg.Client({connectionString:database});
+  const server=spawn(process.execPath,[require.resolve("next/dist/bin/next"),"start","--hostname","127.0.0.1","--port","0"],{
+    env:{...process.env,DATABASE_URL:database,IRON_DEMO:"1",IRON_CLOCK:"2026-12-17T20:00:00Z"},stdio:["ignore","pipe","pipe"],
+  });
+  const contexts:APIRequestContext[]=[];
+  try{
+    const baseURL=await new Promise<string>((resolve,reject)=>{
+      let output="";
+      server.stdout.on("data",chunk=>{
+        output+=chunk;
+        const url=output.match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+        if(url&&output.includes("Ready in"))resolve(url);
+      });
+      server.stderr.on("data",chunk=>{output+=chunk;});
+      server.once("error",reject);
+      server.once("exit",code=>reject(new Error(`Fixed-clock preview exited (${code}): ${output}`)));
+    });
+    await db.connect();
+    const actor=async(email:string)=>{
+      const context=await playwright.request.newContext({baseURL});
+      contexts.push(context);
+      await read(context.post("/api/demo-login",{data:{email}}));
+      return context;
+    };
+    const owner=await actor("alex@iron.example"),member=await actor("bea@iron.example");
+    const {id:club}=await read<{id:string}>(owner.post("/api/create-club",{data:{name:`Plan swap ${randomUUID().slice(0,8)}`,timezone:"America/Los_Angeles"}}));
+    const post=(actor:APIRequestContext,path:string,data:object)=>actor.post(`/api/${path}?club=${club}`,{data});
+    const invite=await read<{path:string}>(post(owner,"invite",{}));
+    await read(member.post("/api/accept-invite",{data:{token:invite.path.split("/").at(-1)}}));
+    const [monday,wednesday,thursday,friday]=["2026-12-14","2026-12-16","2026-12-17","2026-12-18"];
+    const schedule=()=>read<Dashboard>(member.get(`/api/dashboard?club=${club}&start=${monday}&end=${friday}`));
+    expect((await schedule()).today).toBe(thursday);
+
+    const {id:goal}=await read<{id:string}>(post(member,"goal",{title:"Bench goal",metric:"bench-press",baseline:100,target:120,
+      baseline_on:monday,deadline:null,horizon:"season",visibility:"club",units:"imperial"}));
+    const {id:season}=await read<{id:string}>(post(owner,"season",{name:"Frozen week",starts:"2026-12-21",rules:{
+      anchors:defaultAnchors,tests:["bench-press"],events:[{name:"Opening challenge",due:"2026-12-21"}],target:10,
+    }}));
+    const action=(actor:APIRequestContext,operation:string,fields:object={})=>read(post(actor,"season-action",{id:season,operation,...fields}));
+    await action(owner,"open");
+    await action(member,"enroll",{goals:[goal],weeks:["2026-12-21"]});
+    await action(owner,"lock");
+    await db.query("update seasons set starts_on=$2 where id=$1",[season,monday]);
+    await db.query("update season_entries set weeks=array[$2::date] where season=$1",[season,monday]);
+
+    const plan=async(title:string,weekdays:number[],newDays:number[],beforeUpgrade?:(sessions:{id:string;due:string}[])=>Promise<void>)=>{
+      const input={title,start:monday,weeks:1,weekdays,exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}]};
+      const {id:original}=await read<{id:string}>(post(owner,"publish",input));
+      const sessions=await read<{id:string;due:string}[]>(post(member,"join-plan",{id:original}));
+      await db.query("update occurrences set committed_at='2026-12-13T20:00:00Z' where plan_version=$1",[original]);
+      if(beforeUpgrade)await beforeUpgrade(sessions);
+      const parent=(await schedule()).plans.find(p=>p.id===original)!.plan;
+      const {id:replacement}=await read<{id:string}>(post(owner,"publish",{...input,plan:parent,expectedVersion:1,weekdays:newDays}));
+      return read<{id:string;due:string}[]>(post(member,"join-plan",{id:replacement,replaceFuture:true}));
+    };
+    const moved=await plan("Thursday to Friday",[4],[5],async sessions=>{expect(sessions.map(s=>s.due)).toEqual([thursday]);});
+    expect(moved.map(s=>s.due)).toEqual([friday]);
+    expect((await schedule()).occurrences.filter(o=>o.mine).map(o=>o.due)).toEqual([friday]);
+
+    let dropped="";
+    await plan("Drop Thursday",[3,4],[3],async sessions=>{
+      expect(sessions.map(s=>s.due)).toEqual([wednesday,thursday]);
+      dropped=sessions[1].id;
+      const {id}=await read<{id:string}>(post(member,"start",{operation:randomUUID(),date:wednesday,occurrence:sessions[0].id,title:"Retained session",units:"imperial"}));
+      const workout=await read<FullWorkout>(member.get(`/api/workout?club=${club}&id=${id}`));
+      await read(post(member,"finish",{id,version:workout.version,operation:randomUUID(),visibility:"club",
+        draft:{...workout.draft,rows:workout.draft.rows.map(row=>({...row,done:true}))}}));
+    });
+    expect((await schedule()).occurrences.filter(o=>o.mine).map(o=>o.due)).toEqual([wednesday,friday]);
+    expect((await post(member,"start",{operation:randomUUID(),date:thursday,occurrence:dropped,title:"Dropped session",units:"imperial"})).status()).toBe(404);
+    const view=await read<CompetitionView>(owner.get(`/api/competition?club=${club}&season=${season}`));
+    expect(view.board[0].attendance).toEqual({completed:1,eligible:2,percent:50});
+  }finally{
+    server.kill();
+    await Promise.all([...contexts.map(context=>context.dispose()),db.end()]);
   }
 });
