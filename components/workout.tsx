@@ -57,11 +57,19 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   },[id,club,profile,track,persist]);
   useEffect(()=>{
     function network(){setOffline(!navigator.onLine);}
-    queueMicrotask(()=>{network();setClock(Date.now());if(!initial) void load();});
+    queueMicrotask(()=>{
+      network();setClock(Date.now());
+      if(!initial) void load();
+      else void local<LocalWorkout>("get",id).then(stored=>{
+        if(stored&&stored.profile.id===profile.id&&stored.club.id===club.id){
+          track(stored);setTitle(stored.workout.title);setDate(stored.workout.local_date);setVisibility(stored.pending?.visibility??profile.sharing);
+        }
+      }).catch(()=>undefined);
+    });
     window.addEventListener("online",network);window.addEventListener("offline",network);
     const interval=setInterval(()=>setClock(Date.now()),500);
     return()=>{window.removeEventListener("online",network);window.removeEventListener("offline",network);clearInterval(interval);};
-  },[initial,load]);
+  },[club.id,id,initial,load,profile.id,profile.sharing,track]);
   const active=model?.workout.status==="active";
   useEffect(()=>{if(active&&navigator.onLine) void prepareOffline().then(setOfflineReady);},[active]);
 
