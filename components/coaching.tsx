@@ -85,7 +85,7 @@ function Builder({club,today,refresh}:{club:string;today:string;refresh:()=>Prom
           <label>Session title<input name={`title-${i}`} required maxLength={100} defaultValue={s.title}/></label>
           <label>Session date<select name={`due-${i}`} defaultValue={s.due}>{preview.available.map(d=><option key={d}>{d}</option>)}</select></label>
           {s.exercises.map((e,j)=><label key={j}>Exercise {j+1}<input name={`exercise-${i}-${j}`} required maxLength={100} defaultValue={e.name}/>
-            <small>{e.kind==="strength"?`${e.sets} × ${e.reps} · rest ${e.rest}s`:`${Math.floor((e.seconds??0)/60)} min easy`} · Substitute: {e.substitutions}</small></label>)}
+            <small>{e.kind==="strength"?`${e.sets} × ${e.reps} · rest ${e.rest}s`:`${Math.floor((e.seconds??0)/60)} min easy`}{e.effort!==undefined&&` · Target RPE ${e.effort}/10`} · Substitute: {e.substitutions}</small></label>)}
         </div></fieldset>)}
         <label><input name="confirmation" type="checkbox" required/> I reviewed these sessions and approve scheduling them.</label>
       </Form></>}

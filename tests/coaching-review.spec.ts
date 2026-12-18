@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DateTime } from "luxon";
 import pg from "pg";
 import type { AskView,CoachingView } from "../lib/server/coaching";
-import type { Bootstrap,Dashboard } from "../lib/view";
+import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
 
 async function read<T>(pending:Promise<APIResponse>){
   const r=await pending;
@@ -79,4 +79,32 @@ test("old bulletins skip ended events when displaying the next event",async({req
     await read(post("coaching-publish",{week}));
     expect((await read<CoachingView>(get(`coaching?week=${week}`))).bulletin?.upcoming).toEqual({name:"Next club event",date:next});
   }finally{await db.end();}
+});
+
+test("a limited plan shows lower effort targets from preview through workout logging",async({page})=>{
+  const {club,today,get}=await clubFor(page.request);
+  const monday=DateTime.fromISO(today).startOf("week").plus({weeks:1}).toISODate()!;
+  const nav=page.getByRole("navigation",{name:"Primary",exact:true});
+  await page.goto(`/home/club/${club}`);
+  await nav.getByRole("link",{name:"Coaching",exact:true}).click();
+  await page.getByLabel("Optional limitations").fill("Keep the effort light");
+  await page.locator('input[name="start"]').fill(monday);
+  await page.getByRole("button",{name:"Build editable preview"}).click();
+  await expect(page.getByText("Target RPE 4/10",{exact:false}).first()).toBeVisible();
+  await expect(page.getByText("Target RPE 3/10",{exact:false}).first()).toBeVisible();
+  await page.getByRole("checkbox",{name:"I reviewed these sessions and approve scheduling them."}).check();
+  await page.getByRole("button",{name:"Approve and add to calendar"}).click();
+  await expect(page.getByText("Plan added to",{exact:false})).toBeVisible();
+  const {occurrences}=await read<Dashboard>(get("dashboard"));
+  expect(occurrences.map(o=>o.prescription?.exercises[0].effort)).toEqual([4,3,4,3]);
+  await nav.getByRole("link",{name:"Calendar",exact:true}).click();
+  await page.getByRole("button",{name:"Next week"}).click();
+  await page.getByRole("button",{name:"Aerobic base"}).first().click();
+  await expect(page.getByText("Target RPE 3/10",{exact:false})).toBeVisible();
+  await page.getByRole("button",{name:"Start workout"}).click();
+  await expect(page.getByText("Target RPE 3/10",{exact:true})).toBeVisible();
+  const id=new URL(page.url()).pathname.split("/")[3];
+  const workout=await read<FullWorkout>(get(`workout?id=${id}`));
+  expect(workout.draft.rows[0].targetEffort).toBe(3);
+  expect(workout.draft.rows[0].effort).toBeUndefined();
 });

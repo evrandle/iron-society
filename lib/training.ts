@@ -28,6 +28,7 @@ export const setRow = z.object({
   load: z.number().min(0).max(maxSetLoad).nullable(), reps: z.number().min(0).max(200).nullable(),
   distance: z.number().min(0).max(1000).nullable(), seconds: z.number().min(0).max(86400).nullable(),
   rest: z.number().int().min(0).max(3600), effort: z.number().min(0).max(10).optional(),
+  targetEffort: z.number().min(0).max(10).optional(),
   indoor: z.boolean().optional(), elevation: z.number().min(-10000).max(100000).optional(),
   averageHR: z.number().int().min(20).max(300).optional(), failed: z.number().min(0).max(200).optional()
 }).superRefine((row,ctx)=>{
@@ -116,7 +117,7 @@ export function benchmarkProtocols(metric:Metric) {
 export function blankRow(exercise: Exercise): SetRow {
   return { id: crypto.randomUUID(), exercise:exercise.name, kind:exercise.kind, type:"work", done:false,
     reps: exercise.kind==="strength" ? exercise.reps : 0, load:exercise.load??0,
-    distance:exercise.distance??0, seconds:exercise.seconds??0, rest:exercise.rest };
+    distance:exercise.distance??0, seconds:exercise.seconds??0, rest:exercise.rest,targetEffort:exercise.effort };
 }
 export function prepare(rows: Exercise[], mode: Draft["units"]): Draft {
   return { units:mode, rows:rows.flatMap((row) => Array.from({length:row.sets},()=>blankRow(row))).slice(0,160),
