@@ -46,11 +46,12 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await read(change("open"));
     expect((await post(owner,"season",{...input,id,rules:{...rules,target:12}})).status()).toBe(409);
     await read(change("enroll",{goals:[goal],weeks:[next]},member));
+    await read(change("lock"));
 
     // Move the enrolled fixture to a past season without waiting twelve real weeks.
     await db.query("update seasons set starts_on=$2,ends_on=$3,rules=jsonb_set(rules,'{events,0,due}',to_jsonb($4::text)) where id=$1",[id,first,end,first]);
     await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,first]);
-    await read(change("lock"));
+    await testResult(205,start.minus({days:1}).toISODate()!);
     expect((await change("enroll",{goals:[goal],weeks:[first]},member)).status()).toBe(409);
     expect((await view()).season).toMatchObject({state:"locked",rules:{target:10,version:"iron-competition-1"}});
 
@@ -75,7 +76,7 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     const live=await view();
     expect(live.board[0].attendance).toEqual({completed:3,eligible:4,percent:75});
     expect(live.board[0].scores.challenges).toBe(0);
-    expect(live.board[0].scores.improvement).toBeCloseTo(65);
+    expect(live.board[0].scores.improvement).toBeCloseTo((1000*11/205+50)/2);
     expect(live.cards.find(card=>card.id===athlete)).toMatchObject({complete:false,coverage:1,rank:null});
     expect((await view(member)).personal.coverage).toBe(2);
     await read(change("exempt",{occurrence:sessions[3].id,on:true}));

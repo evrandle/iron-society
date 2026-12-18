@@ -19,7 +19,7 @@ export const rulesInput=z.object({
 type Rules=z.infer<typeof rulesInput>&{version:string};
 type Season={id:string;name:string;starts:string;ends:string;state:"draft"|"open"|"locked"|"review"|"final";rules:Rules;review_at:Date|null;revision:number};
 type Goal={id:string;metric:Metric;protocol:string;baseline:number;target:number};
-type Entry={athlete:string;name:string;initials:string;weeks:string[];goals:Goal[];baselines:Partial<Record<Metric,{id:string;value:number}>>;exhibition:boolean;withdrawn:boolean};
+type Entry={athlete:string;name:string;initials:string;weeks:string[];goals:Goal[];exhibition:boolean;withdrawn:boolean};
 type Observation=Result&{athlete:string;source:string;workout:string|null};
 type Commitment={id:string;athlete:string;due:string;week:string;completed:boolean;workout:string|null;exempt:boolean};
 type Evidence={observations:string[];goals:string[];workouts:string[]};
@@ -54,7 +54,7 @@ async function commitments(reader:Reader,c:ClubContext,start:string,end:string,t
     order by o.original_due,o.id`,[c.id,start,end,c.timezone,through.toJSDate(),season??null,c.athlete])).rows;
 }
 async function entries(reader:Reader,c:ClubContext,season:string){
-  return (await reader.query<Entry>(`select e.athlete,a.name,a.initials,to_json(e.weeks) weeks,e.goals,e.baselines,e.exhibition,e.withdrawn
+  return (await reader.query<Entry>(`select e.athlete,a.name,a.initials,to_json(e.weeks) weeks,e.goals,e.exhibition,e.withdrawn
     from season_entries e join memberships m on m.club=e.club and m.athlete=e.athlete and m.status='active'
     join athletes a on a.id=e.athlete where e.club=$1 and e.season=$2 order by a.name,a.id`,[c.id,season])).rows;
 }
@@ -71,13 +71,13 @@ async function standings(reader:Reader,c:ClubContext,s:Season,asOf:DateTime,fina
   return ranked(people.filter(p=>!p.withdrawn).map(p=>{
     const evidence:Evidence={observations:[],goals:[],workouts:[]};
     const own=results.filter(r=>r.athlete===p.athlete);
+    const preseason=own.filter(r=>Date.parse(r.at)<+start&&r.value!==0);
     const current=own.filter(r=>Date.parse(r.at)>=+start);
     const dueTests=through>=start?s.rules.tests:[];
     const tests=dueTests.map(metric=>{
       const rule=rulesFor(s.rules,metric);
       const result=best(current,metric,rule.protocol);
-      const locked=p.baselines[metric];
-      const historical=locked&&own.some(r=>r.id===locked.id)?locked:null;
+      const historical=best(preseason,metric,rule.protocol);
       const baselineEnd=start.plus({weeks:1});
       const baseline=historical??best(current.filter(r=>Date.parse(r.at)<+baselineEnd),metric,rule.protocol);
       const scored=historical?result:best(current.filter(r=>Date.parse(r.at)>=+baselineEnd),metric,rule.protocol);
@@ -127,15 +127,6 @@ export const seasonActionInput=z.discriminatedUnion("operation",[
   z.object({id:uuid,operation:z.literal("exempt"),occurrence:uuid,on:z.boolean()}),
   z.object({id:uuid,operation:z.literal("event"),athlete:uuid,event:z.string(),score:z.number().min(0).max(100),reason:z.string().trim().min(1).max(200).optional()}),
 ]);
-async function baselines(reader:Reader,c:ClubContext,s:Season,athlete:string){
-  const start=range(s,c.timezone).start;
-  const results=await observations(reader,c,start.minus({days:28}),start);
-  const own=results.filter(r=>r.athlete===athlete);
-  return Object.fromEntries(s.rules.tests.flatMap(metric=>{
-    const result=best(own,metric,rulesFor(s.rules,metric).protocol);
-    return result?[[metric,{id:result.id,value:result.value}]]:[];
-  }));
-}
 async function snapshot(client:PoolClient,c:ClubContext,s:Season,reason:string){
   const rows=await standings(client,c,s,localNow(c),true);
   const revision=s.revision+1;
@@ -158,9 +149,8 @@ export async function changeSeason(c:ClubContext,input:z.infer<typeof seasonActi
       if(goals.length!==new Set(input.goals).size)throw new Problem(400,"Select your own active club-visible goals.");
       const exhibition=s.state==="locked"||dateOf(today)>=s.starts;
       const saved=await client.query(`insert into season_entries(club,season,athlete,exhibition,weeks,goals,baselines)
-        values($1,$2,$3,$4,$5,$6,$7) on conflict(season,athlete) do update set weeks=excluded.weeks,goals=excluded.goals
-        where not $4 and not season_entries.withdrawn`,[c.id,s.id,c.athlete,exhibition,weeks,JSON.stringify(goals),
-        JSON.stringify(exhibition?await baselines(client,c,s,c.athlete):{})]);
+        values($1,$2,$3,$4,$5,$6,'{}') on conflict(season,athlete) do update set weeks=excluded.weeks,goals=excluded.goals
+        where not $4 and not season_entries.withdrawn`,[c.id,s.id,c.athlete,exhibition,weeks,JSON.stringify(goals)]);
       if(!saved.rowCount)return conflict("Your commitments are locked or you have withdrawn.");
       return {saved:true};
     }
@@ -176,8 +166,6 @@ export async function changeSeason(c:ClubContext,input:z.infer<typeof seasonActi
     }else if(op==="lock"&&s.state==="open"){
       const participants=await entries(client,c,s.id);
       if(!participants.some(p=>!p.withdrawn&&!p.exhibition))return conflict("At least one ranked athlete must enroll before locking.");
-      for(const p of participants.filter(p=>!p.withdrawn))await client.query("update season_entries set baselines=$3 where season=$1 and athlete=$2",
-        [s.id,p.athlete,JSON.stringify(await baselines(client,c,s,p.athlete))]);
       await client.query("update seasons set state='locked' where id=$1",[s.id]);
     }else if(op==="exempt"&&["locked","review"].includes(s.state)){
       if(!input.on)await client.query("delete from season_exemptions where club=$1 and season=$2 and occurrence=$3",[c.id,s.id,input.occurrence]);
