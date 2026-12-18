@@ -61,6 +61,12 @@ Use a production build to verify offline reload: run `npm run build && npm run s
 
 In **Train → History**, download the CSV template to import historical strength or cardio. Map the columns, check the error and duplicate preview, then confirm. Imports start private. Only exact repeats of earlier imports are recognized as duplicates; review suspected matches to manually entered workouts before importing.
 
+### Group workouts
+
+On **Calendar → Group meetups**, schedule a meetup and attach a template or a published plan session. The host can change or remove the attachment before the meetup date. RSVP **Going** to add a personal session to your calendar; percentage-based loads and paces use your own training history. **Can’t go** removes an unstarted session, but does not delete workouts already started or saved. RSVPing again does not create a second session.
+
+Each attendee logs independently and selects their own visibility. The meetup shows who’s going and visible results. The home feed combines club-shared results into one **Group session** post; private results stay out of the club feed. Demo Mode seeds **Foundry Group Strength** with Alex and Bea.
+
 ## Try competition
 
 1. In Foundry Athletics, open **Compete → Standings** to see the seeded Foundry Training League. Expand a standings row for its score breakdown and eligible workouts.

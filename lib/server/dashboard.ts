@@ -4,7 +4,8 @@ import { goalProgress, toGrams, weekBounds } from "../domain";
 import { benchmarkProtocols, date, metrics, sharing, standards, units, uuid } from "../training";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
-import type { Workout } from "../view";
+import type { Feed,Workout } from "../view";
+import { groupFeedRows,type FeedRow } from "../group-sessions";
 
 const visibleObs=`from observations o join memberships m on m.club=o.club and m.athlete=o.athlete
   join athletes a on a.id=o.athlete where o.club=$1 and m.status='active' and (o.athlete=$2 or o.visibility='club')`;
@@ -29,26 +30,37 @@ export async function workoutHistory(c:ClubContext,cursor:string|null){
   return {items:rows.slice(0,32).map(({at:_,...workout})=>{void _;return workout;}),
     next:rows.length>32?Buffer.from(JSON.stringify({at:last.at,id:last.id})).toString("base64url"):null};
 }
-export async function feed(c:ClubContext,cursor:string|null) {
+export async function feed(c:ClubContext,cursor:string|null):Promise<Feed> {
   let marker:null|z.infer<typeof feedCursor>=null;
   if(cursor) {
     try { marker=feedCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString())); }
     catch { throw new Problem(400,"Invalid feed cursor."); }
   }
-  const {rows}=await db.query(`select f.workout id,w.title,w.athlete,w.performed_at,w.volume_g,w.distance_mm,
-    a.name,a.initials,f.created_at,
+  const {rows}=await db.query<FeedRow>(`with visible as (
+    select f.workout,f.created_at,g.id group_id,coalesce(g.id,f.workout) post_id
+    from feed_events f join workouts w on w.id=f.workout
+    join memberships m on m.club=f.club and m.athlete=f.athlete and m.status='active'
+    left join occurrences s on s.id=w.occurrence left join group_workouts g on g.id=s.group_workout
+    where f.club=$1 and w.visibility='club' and w.status='completed'
+  ), page as (
+    select post_id,min(created_at) at from visible group by post_id
+    having $3::timestamptz is null or (min(created_at),post_id)<($3,$4::uuid)
+    order by at desc,post_id desc limit 13
+  )
+  select p.post_id,to_char(p.at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') post_at,
+    g.title group_title,g.due::text group_due,v.workout id,w.title,w.athlete,w.performed_at,w.local_date::text,w.visibility,w.volume_g,w.distance_mm,
+    a.name,a.initials,
     (select count(*)::int from reactions r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.workout=w.id and r.emoji='👏') as reactions,
     exists(select 1 from reactions r where r.workout=w.id and r.athlete=$2 and r.emoji='👏') as reacted,
     (select coalesce(jsonb_agg(x order by x.created_at),'[]') from (select co.id,co.body,ca.name,co.athlete,co.created_at from comments co
        join memberships cm on cm.club=co.club and cm.athlete=co.athlete and cm.status='active'
        join athletes ca on ca.id=co.athlete where co.workout=w.id order by co.created_at desc limit 15) x) as comments,
     (select coalesce(jsonb_agg(distinct o.metric),'[]') from observations o where o.workout=w.id and o.visibility='club' and ${personalRecord}) as prs
-    from feed_events f join workouts w on w.id=f.workout join athletes a on a.id=w.athlete
-    join memberships m on m.club=f.club and m.athlete=f.athlete and m.status='active'
-    where f.club=$1 and w.visibility='club' and w.status='completed' and ($3::timestamptz is null or (f.created_at,f.workout)<($3,$4::uuid))
-    order by f.created_at desc,f.workout desc limit 13`,[c.id,c.athlete,marker?.at??null,marker?.id??null]);
-  const last=rows[11];
-  return {items:rows.slice(0,12),next:rows.length>12?Buffer.from(JSON.stringify({at:last.created_at,id:last.id})).toString("base64url"):null};
+    from page p join visible v on v.post_id=p.post_id join workouts w on w.id=v.workout join athletes a on a.id=w.athlete
+    left join group_workouts g on g.id=v.group_id
+    order by p.at desc,p.post_id desc,v.created_at,v.workout`,[c.id,c.athlete,marker?.at??null,marker?.id??null]);
+  const page=groupFeedRows(rows),last=page[11];
+  return {items:page.slice(0,12).map(p=>p.item),next:page.length>12?Buffer.from(JSON.stringify({at:last.at,id:last.item.id})).toString("base64url"):null};
 }
 export async function react(c:ClubContext,workout:string,on:boolean) {
   if(!on) {
@@ -111,6 +123,9 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       (o.athlete=$2) mine from occurrences o join memberships m on m.club=o.club and m.athlete=o.athlete and m.status='active'
       where o.club=$1 and o.status<>'superseded' and ((o.due between $3 and $4) or (o.athlete=$2 and o.due<$3 and o.status='scheduled'
         and not exists(select 1 from workouts w where w.occurrence=o.id and w.status='completed')))
+      and (o.group_workout is null or exists(select 1 from group_workouts g
+        join memberships host on (host.club,host.athlete)=(g.club,g.host) and host.status='active' where g.id=o.group_workout)
+        or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded'))
       order by o.due,o.id limit 300`,[c.id,c.athlete,start,end]),
     db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]),
     workoutHistory(c,null),
@@ -160,9 +175,23 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
     feed(c,null),
     c.role==="member"?Promise.resolve({rows:[]}):db.query("select id,recipient,expires_at,expires_at<=$2 expired,revoked_at,accepted_by from invites where club=$1 order by created_at desc limit 15",[c.id,now()]),
     db.query("select draft from workouts where club=$1 and athlete=$2 and status='completed' order by performed_at desc limit 20",[c.id,c.athlete]),
-    db.query(`select g.id,g.title,g.due::text,a.name host,
+    db.query(`select g.id,g.title,g.due::text,a.name host,g.host=$2 mine,
+      case when g.workout is not null then jsonb_build_object('kind',g.workout->>'kind','name',g.workout->>'name',
+        'id',case when g.host=$2 then g.workout->>'id' end) end workout,
       (select count(*)::int from group_rsvps r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.group_workout=g.id and r.attending) attending,
-      (select attending from group_rsvps r where r.group_workout=g.id and r.athlete=$2) my_rsvp
+      (select attending from group_rsvps r where r.group_workout=g.id and r.athlete=$2) my_rsvp,
+      (select coalesce(jsonb_agg(jsonb_build_object('id',aa.id,'name',aa.name,'attending',r.attending,
+        'result',case when w.id is not null then jsonb_build_object('id',w.id,'volume_g',w.volume_g::text,'distance_mm',w.distance_mm::text,
+          'visibility',w.visibility) || case when w.athlete=$2 then jsonb_build_object('units',w.draft->>'units','rows',(select coalesce(jsonb_agg(jsonb_build_object(
+            'id',s->'id','exercise',s->'exercise','kind',s->'kind','load',s->'load','reps',s->'reps',
+            'distance',s->'distance','seconds',s->'seconds') order by pos),'[]')
+          from jsonb_array_elements(w.draft->'rows') with ordinality sets(s,pos) where s->'done'='true'::jsonb)) else '{}'::jsonb end end)
+        order by aa.name,aa.id),'[]')
+        from group_rsvps r join athletes aa on aa.id=r.athlete
+        join memberships rm on (rm.club,rm.athlete)=(r.club,r.athlete) and rm.status='active'
+        left join occurrences o on o.group_workout=g.id and o.athlete=r.athlete
+        left join workouts w on w.occurrence=o.id and w.status='completed' and (w.visibility='club' or w.athlete=$2)
+        where r.group_workout=g.id and (r.attending or w.id is not null)) attendees
       from group_workouts g join athletes a on a.id=g.host join memberships m on m.club=g.club and m.athlete=g.host and m.status='active'
       where g.club=$1 and g.due between $3 and $4 order by g.due,g.id limit 50`,[c.id,c.athlete,start,end])
   ]);

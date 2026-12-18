@@ -6,6 +6,21 @@ import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
 import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
 import { rankPoints,roundRobin,uniqueDistance } from "../lib/traditions";
+import { groupFeedRows,type FeedRow } from "../lib/group-sessions";
+
+describe("group session feed",()=>{
+  it("keeps participant results inside one post without merging their identities",()=>{
+    const at="2026-01-05T12:00:00.000Z";
+    const row:FeedRow={id:"alex-workout",post_id:"meetup",post_at:at,group_title:"Together",group_due:"2026-01-05",
+      title:"Together",local_date:"2026-01-05",visibility:"club",volume_g:"100",distance_mm:"0",performed_at:at,
+      athlete:"alex",name:"Alex",initials:"AM",reactions:1,reacted:false,prs:[],comments:[]};
+    const posts=groupFeedRows([row,{...row,id:"bea-workout",athlete:"bea",name:"Bea",volume_g:"200"},
+      {...row,id:"solo",post_id:"solo",group_title:null,group_due:null}]);
+    expect(posts.map(p=>p.item.id)).toEqual(["meetup","solo"]);
+    expect(posts[0].item.group?.results.map(({id,athlete,volume_g})=>[id,athlete,volume_g]))
+      .toEqual([["alex-workout","alex","100"],["bea-workout","bea","200"]]);
+  });
+});
 
 describe("M3 club scoring",()=>{
   it("rotates byes and uses every pair only once",()=>{

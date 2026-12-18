@@ -7,7 +7,7 @@ import { importHistory } from "@/lib/server/imports";
 import { csvInput } from "@/lib/csv";
 import { changeSeason, competition, saveSeason, seasonActionInput, seasonInput } from "@/lib/server/competition";
 import { acceptInvite, clubFor, clubInput, clubsFor, createClub, createInvite, eraseAccount, leaveClub, manageMember, membershipInput, previewInvite, profileInput, revokeInvite, updateProfile } from "@/lib/server/membership";
-import { copyOccurrence, favoriteTemplate, groupInput, joinPlan, moveInput, moveOccurrence, planInput, planMeetup, publishPlan, rsvp, saveTemplate, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
+import { copyOccurrence, favoriteTemplate, groupInput, groupWorkoutInput, joinPlan, moveInput, moveOccurrence, planInput, planMeetup, publishPlan, rsvp, saveTemplate, setMeetupWorkout, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
 import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
 import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
 import { date,uuid } from "@/lib/training";
@@ -202,6 +202,7 @@ async function run(request:NextRequest) {
         case "join-plan": return reply(await joinPlan(c,uuid.parse(body.id),actor.units,z.record(z.string().max(100),z.number().min(0).max(2000).nullable()).parse(body.overrides??{}),z.boolean().parse(body.replaceFuture??false)));
         case "vote-plan": await votePlan(c,uuid.parse(body.id),z.boolean().parse(body.support)); break;
         case "meetup": return reply(await planMeetup(c,groupInput.parse(body)));
+        case "meetup-workout": return reply(await setMeetupWorkout(c,groupWorkoutInput.parse(body)));
         case "rsvp": await rsvp(c,uuid.parse(body.id),z.boolean().parse(body.attending)); break;
         case "move": return reply(await moveOccurrence(c,moveInput.parse(body)));
         case "skip": await skipOccurrence(c,uuid.parse(body.id)); break;
