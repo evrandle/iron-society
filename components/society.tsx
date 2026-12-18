@@ -183,13 +183,19 @@ function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bo
   const result=preview?.actorId===actorId?preview:undefined;
   const event=result?.event;
   const memberClub=event?.memberClub;
+  async function signInFromInvite(){
+    await signedIn();
+    const invitation=await api<InvitationPreview|null>("invite",undefined,undefined,{token});
+    if(invitation?.memberClub)navigate(`/home/club/${invitation.memberClub}`);
+  }
   return <><div className="eyebrow">CLUB INVITATION</div><h1>{event?.name??"Your invitation"}</h1>
     {!result?<p role="status">Checking the invitation…</p>:result.error?<p role="alert" className="error">{result.error}</p>:
-      !event?<p>This invitation is unavailable or has already been used. Ask a club owner or commissioner for a new link.</p>:
+      !event?<p>This invitation is unavailable or has already been used. {boot.actor?"Ask a club owner or commissioner for a new link.":"If you already accepted it, sign in to return to your club."}</p>:
       event.status==="wrong-account"?<p>This invitation was sent to a different email address. Switch accounts to continue.</p>:
       event.status==="accepted"?<p>You&apos;re already a member.</p>:<p>You&apos;ve been invited to join this private athletic club.</p>}
     {event?.status==="wrong-account"?<Form label="Switch account" submit={switchAccount}/>:
       memberClub?<Link className="button button-primary" href={`/home/club/${memberClub}`}>Go to the club</Link>:
-      event?.status==="available"&&(boot.actor?<Form label="Accept invitation" submit={accept}/>:<SignIn boot={boot} signedIn={signedIn}/>)}
+      boot.actor?(event?.status==="available"&&<Form label="Accept invitation" submit={accept}/>):
+      result&&!result.error&&<SignIn boot={boot} signedIn={signInFromInvite}/>}
     {result&&!event&&<Link href="/home" className="button">Back to Iron Society</Link>}</>;
 }

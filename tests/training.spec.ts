@@ -27,7 +27,7 @@ async function invite(caller:APIRequestContext,club:string){
 }
 const accept=(caller:APIRequestContext,token:string)=>caller.post("/api/accept-invite",{data:{token}});
 const clock=new Date().toISOString();
-test("M1.1: invitation preview, single use, expiry, revocation and saved links",async({page,playwright,baseURL})=>{
+test("M1.1: invitation preview, single use, expiry, revocation and saved links",async({page,browser,playwright,baseURL})=>{
   const [owner,outsider]=await Promise.all([1,2].map(()=>playwright.request.newContext({baseURL})));
   const member=page.request;
   const [a,b]=await Promise.all([auth(owner,alex),auth(member,bea),auth(outsider,eli)]);
@@ -39,6 +39,18 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   expect((await ok<{id:string}>(accept(member,join.token))).id).toBe(club);
   expect((await accept(outsider,join.token)).status()).toBe(410);
   expect(await ok(outsider.get(`/api/invite?token=${join.token}`))).toBeNull();
+  const signedOut=await browser.newContext({baseURL});
+  try {
+    const reopened=await signedOut.newPage();
+    expect(await ok(reopened.request.get(`/api/invite?token=${join.token}`))).toBeNull();
+    await reopened.goto(join.path);
+    await expect(reopened.getByRole("heading",{name:"Your invitation",exact:true})).toBeVisible();
+    await reopened.getByRole("button",{name:"Bea Santos",exact:true}).click();
+    await expect(reopened).toHaveURL(`/home/club/${club}`);
+    await expect(reopened.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
+  } finally {
+    await signedOut.close();
+  }
   await page.goto(join.path);
   await expect(page.getByText("You're already a member.",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Accept invitation",exact:true})).toHaveCount(0);
