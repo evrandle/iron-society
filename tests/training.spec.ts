@@ -205,6 +205,7 @@ test("unsynced Finish survives cancelled sign-out and can correct a conflicting 
   await expect(page.getByText("Offline logging ready")).toBeVisible();
   await page.context().setOffline(true);
   await page.getByLabel("Load (lb)").fill("135");
+  await page.getByLabel("Private notes").fill("Offline note");
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
   await page.getByRole("button",{name:"Finish workout",exact:true}).click();
   await page.getByRole("button",{name:"Confirm Finish"}).click();
@@ -218,15 +219,18 @@ test("unsynced Finish survives cancelled sign-out and can correct a conflicting 
   await dialog.dismiss();
   await signingOut;
   const server=await workout(second.request,club,started.id);
-  await ok(mutation(second.request,"finish",club,{id:started.id,version:server.version,draft:{...server.draft,rows:server.draft.rows.map(s=>({...s,done:true}))},
+  await ok(mutation(second.request,"finish",club,{id:started.id,version:server.version,draft:{...server.draft,note:"Server note",rows:server.draft.rows.map(s=>({...s,done:true}))},
     operation:randomUUID(),visibility:"club"}));
   await page.goto(`/train/session/${started.id}`);
   await expect(page.getByRole("heading",{name:"Draft conflict"})).toBeVisible();
   await page.getByRole("button",{name:"Review local sets as a correction"}).click();
   await expect(page.getByLabel("Load (lb)")).toHaveValue("135");
+  await expect(page.getByLabel("Private notes")).toHaveValue("Server note");
   await page.getByRole("button",{name:"Save changes"}).click();
   await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
-  expect((await workout(second.request,club,started.id)).draft.rows[0].load).toBe(135);
+  const corrected=await workout(second.request,club,started.id);
+  expect(corrected.draft.rows[0].load).toBe(135);
+  expect(corrected.draft.note).toBe("Server note");
   await second.close();
 });
 
