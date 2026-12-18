@@ -168,10 +168,11 @@ export async function syncStrava(club:string,athlete:string,force=false){
       }
       const after=Math.floor((+(c.last_sync??now())-(c.last_sync?2:30)*86400_000)/1000);
       let complete=false;
-      for(let page=1;page<=5;page++){
+      for(let page=1;page<=6;page++){
         const batch=z.array(z.unknown()).max(100).parse(await get(`/api/v3/athlete/activities?after=${after}&per_page=100&page=${page}`));
+        if(!batch.length){complete=true;break;}
+        if(page===6)break;
         for(const item of batch)await acceptStrava(client,c,item);
-        if(batch.length<100){complete=true;break;}
       }
       await client.query(`update training_connections set last_sync=$2,next_sync=$3,error=$4 where id=$1`,
         [c.id,complete?now():c.last_sync,new Date(+now()+3600_000),complete?null:"Reconciliation window is larger than the safety limit"]);

@@ -22,7 +22,7 @@ async function clubFor(request:APIRequestContext){
 
 test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocation",async({playwright})=>{
   const activity={id:42,name:"Provider run",sport_type:"Run",start_date:"2026-12-17T09:30:00Z",moving_time:1800,distance:4828.032};
-  let refreshes=0,details=0,pages=0,revokes=0,revoked=false;
+  let refreshes=0,details=0,pages=0,revokes=0,revoked=false,additionalPage=false;
   const provider=createServer((req,res)=>{
     const reply=(data:unknown,status=200)=>{
       res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(data));
@@ -45,7 +45,11 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     if(req.headers.authorization!=="Bearer current-access"||revoked){reply({},401);return;}
     if(url.pathname==="/oauth/deauthorize"&&req.method==="POST"){revokes++;revoked=true;reply({});return;}
     if(url.pathname==="/api/v3/activities/42"){details++;reply(activity);return;}
-    if(url.pathname==="/api/v3/athlete/activities"){pages++;reply([activity]);return;}
+    if(url.pathname==="/api/v3/athlete/activities"){
+      pages++;
+      const page=url.searchParams.get("page");
+      reply(page==="1"?[activity]:page==="2"&&additionalPage?[{...activity,id:43,name:"Second page run"}]:[]);return;
+    }
     reply({},404);
   });
   await new Promise<void>(resolve=>provider.listen(0,"127.0.0.1",resolve));
@@ -93,7 +97,7 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     expect(await read(request.post(hook,{data:event}))).toEqual({queued:false});
     const job=()=>request.post("/api/connection-job",{headers:{authorization:"Bearer job-fixture"}});
     expect(await read(job())).toMatchObject({processed:1});
-    expect({refreshes,details,pages}).toEqual({refreshes:1,details:1,pages:1});
+    expect({refreshes,details,pages}).toEqual({refreshes:1,details:1,pages:2});
     const {rows:[saved]}=await db.query("select credentials from training_connections where club=$1 and provider='strava'",[club]);
     expect(saved.credentials).not.toMatch(/expired-access|current-access|initial-refresh|rotated-refresh/);
     expect(await read(other.get(`/api/connections?club=${club}`))).toMatchObject({connections:[],reviews:[]});
@@ -126,7 +130,7 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     expect(await read(request.post(hook,{data:{...event,aspect_type:"update"}}))).toEqual({queued:false});
     expect(await read(job())).toEqual({processed:0});
     expect(await read(post("connection-action",{provider:"strava",operation:"retry"}))).toEqual({status:"inactive"});
-    expect({refreshes,details,pages}).toEqual({refreshes:1,details:1,pages:1});
+    expect({refreshes,details,pages}).toEqual({refreshes:1,details:1,pages:2});
     expect((await history()).items).toEqual(merged);
     const connect=async(code:string)=>{
       const {url}=await read<{url:string}>(post("strava-connect",{}));
@@ -142,9 +146,12 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
       draft:{...original.draft,note:"My private correction"}}));
     await read(post("connection-action",{provider:"strava",operation:"disconnect"}));
     await connect("second-owner");
-    await read(post("connection-action",{provider:"strava",operation:"retry"}));
+    additionalPage=true;
+    const previousPages=pages;
+    expect(await read(post("connection-action",{provider:"strava",operation:"retry"}))).toEqual({status:"synced"});
+    expect(pages-previousPages).toBe(3);
     expect(await read<FullWorkout>(get(`workout?id=${old.id}`))).toMatchObject({title:"Corrected first account run",note:"My private correction"});
-    expect((await history()).items.map(w=>w.title)).toEqual(expect.arrayContaining(["Corrected first account run","Provider run"]));
+    expect((await history()).items.map(w=>w.title)).toEqual(expect.arrayContaining(["Corrected first account run","Provider run","Second page run"]));
   }finally{
     await Promise.all(contexts.map(c=>c.dispose()));
     server.kill();provider.close();await db.end();
