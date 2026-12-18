@@ -20,7 +20,7 @@ export const askInput=z.discriminatedUnion("kind",[
 type Preferences=z.infer<typeof coachingPrefs>;
 const defaults:Preferences={tone:"straight",optOut:false,external:false};
 type Workout={id:string;athlete:string;name:string;title:string;at:Date;occurrence:string|null;miles:number;volume:number;external:boolean};
-type Fact={id:string;athlete:string;name:string;workout:string|null;metric:keyof typeof standards;protocol:string;value:number;at:string;visibility:string};
+type Fact={id:string;athlete:string;name:string;workout:string|null;metric:keyof typeof standards;protocol:string;value:number;at:string;visibility:string;planVersion?:string|null};
 type Attendance={id:string;occurred:string|null;due:string};
 type Club={id:string;timezone:string};
 const local=(c:Club)=>DateTime.fromJSDate(now(),{zone:c.timezone});
@@ -47,10 +47,12 @@ async function workouts(c:Club,viewer:string|null,from:DateTime,to:DateTime){
     order by w.performed_at,w.id`,[...selected(c,viewer,from,to),MM_PER_MILE]);
   return rows;
 }
-async function observations(c:Club,viewer:string|null,from:DateTime,to:DateTime,metric:keyof typeof standards){
+async function observations(c:Club,viewer:string|null,from:DateTime,to:DateTime,metric:keyof typeof standards,withPlan=false){
   const {rows}=await db.query<Omit<Fact,"at">&{at:Date}>(`select o.id,o.athlete,a.name,o.workout,o.metric,o.protocol,o.visibility,o.value::float8,o.performed_at at
+    ${withPlan?', s.plan_version "planVersion"':""}
     from observations o join athletes a on a.id=o.athlete join memberships m on (m.club,m.athlete)=(o.club,o.athlete) and m.status='active'
     left join workouts w on w.id=o.workout left join coaching_preferences p on (p.club,p.athlete)=(o.club,o.athlete)
+    ${withPlan?"left join occurrences s on s.id=w.occurrence":""}
     where o.club=$1 and o.performed_at >= $3 and o.performed_at < $4 and o.metric=$5 and o.protocol=$6
     and (($2::uuid is not null and o.athlete=$2) or ($2::uuid is null and o.visibility='club' and not coalesce(p.opt_out,false)
       and (o.workout is null or (w.visibility='club' and w.status='completed'))))
@@ -180,7 +182,7 @@ export async function askCoaching(c:ClubContext,input:z.infer<typeof askInput>):
   }
   const metric=input.kind==="bench"?"bench-press":input.metric,standard=standards[metric];
   const own=input.kind==="blocks";
-  const rows=await observations(c,own?c.athlete:null,start,end,metric);
+  const rows=await observations(c,own?c.athlete:null,start,end,metric,own);
   const standardLabel=`${standard.name} · ${standard.protocol}`;
   if(input.kind==="hypothetical"){
     const values=[...new Set(rows.map(r=>r.athlete))].flatMap(id=>{
@@ -190,7 +192,7 @@ export async function askCoaching(c:ClubContext,input:z.infer<typeof askInput>):
     return {...base,scope:`Club-shared ${standardLabel}`,unit:standard.type==="load"?"lb":standard.type,
       rows:values.sort((a,b)=>standard.direction*(b.value-a.value)),summary:"Hypothetical ordering by best comparable attempt; this does not change a real event."};
   }
-  const groups=own?(await db.query<{name:string;start:string;end:string}>(`with enrolled as (
+  const groups=own?(await db.query<{id:string;name:string;start:string;end:string}>(`with enrolled as (
     select v.id,v.plan,v.version,coalesce(v.session_title,p.title) name,v.starts_on,v.starts_on+v.weeks*7 ends_on,
       (e.created_at at time zone $3)::date joined_on
     from enrollments e join plan_versions v on v.id=e.plan_version join plans p on p.id=v.plan
@@ -200,9 +202,10 @@ export async function askCoaching(c:ClubContext,input:z.infer<typeof askInput>):
       least(ends_on,lead(joined_on) over(partition by plan order by version)) ends_on,id
     from enrolled
   )
-  select name,starts_on::text start,ends_on::text end from windows
-  where starts_on < ends_on and starts_on < $5 and ends_on > $4 order by starts_on,id`,
-    [c.id,c.athlete,c.timezone,input.from,end.toISODate()])).rows.map(p=>({name:p.name,rows:rows.filter(r=>{
+  select id,name,starts_on::text start,ends_on::text end from windows
+  where id=any($6::uuid[]) or (starts_on < ends_on and starts_on < $5 and ends_on > $4) order by starts_on,id`,
+    [c.id,c.athlete,c.timezone,input.from,end.toISODate(),[...new Set(rows.flatMap(r=>r.planVersion?[r.planVersion]:[]))]])).rows.map(p=>({name:p.name,rows:rows.filter(r=>{
+      if(r.planVersion)return r.planVersion===p.id;
       const localDate=DateTime.fromISO(r.at,{zone:c.timezone}).toISODate()!;return localDate>=p.start&&localDate<p.end;
     })})):[...new Set(rows.map(r=>r.athlete))].map(id=>({name:rows.find(r=>r.athlete===id)!.name,rows:rows.filter(r=>r.athlete===id)}));
   const gains=groups.flatMap(g=>{
