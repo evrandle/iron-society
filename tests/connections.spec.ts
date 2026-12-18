@@ -22,7 +22,7 @@ async function clubFor(request:APIRequestContext){
 
 test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocation",async({playwright})=>{
   const activity={id:42,name:"Provider run",sport_type:"Run",start_date:"2026-12-17T09:30:00Z",moving_time:1800,distance:4828.032};
-  let refreshes=0,details=0,pages=0,revokes=0,revoked=false,additionalPage=false;
+  let refreshes=0,details=0,pages=0,revokes=0,revoked=false,additionalPage=false,failRevoke=false;
   const provider=createServer((req,res)=>{
     const reply=(data:unknown,status=200)=>{
       res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(data));
@@ -38,12 +38,20 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
         if(form.get("grant_type")==="refresh_token"&&form.get("refresh_token")==="initial-refresh"){
           refreshes++;reply({access_token:"current-access",refresh_token:"rotated-refresh",expires_at:2_000_000_000});return;
         }
+        if(form.get("grant_type")==="refresh_token"&&form.get("refresh_token")==="rotated-refresh"){
+          refreshes++;reply({access_token:"new-access",refresh_token:"last-refresh",expires_at:2_000_000_000});return;
+        }
         reply({},400);
       });
       return;
     }
-    if(req.headers.authorization!=="Bearer current-access"||revoked){reply({},401);return;}
-    if(url.pathname==="/oauth/deauthorize"&&req.method==="POST"){revokes++;revoked=true;reply({});return;}
+    if(!["Bearer current-access","Bearer new-access"].includes(req.headers.authorization??"")||revoked){reply({},401);return;}
+    if(url.pathname==="/oauth/deauthorize"&&req.method==="POST"){
+      if(req.headers.authorization!=="Bearer new-access"){reply({},400);return;}
+      if(failRevoke){reply({},503);return;}
+      revokes++;revoked=true;reply({});return;
+    }
+    if(failRevoke){reply({},401);return;}
     if(url.pathname==="/api/v3/activities/42"){details++;reply(activity);return;}
     if(url.pathname==="/api/v3/athlete/activities"){
       pages++;
@@ -125,12 +133,22 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     await read(post("activity-review",{...pair,decision:"undo"}));
     expect((await history()).items).toHaveLength(2);
     await read(post("activity-review",{...pair,decision:"merge"}));
+    await db.query("update training_connections set expires_at='2000-01-01' where club=$1",[club]);
+    failRevoke=true;
+    expect((await post("connection-action",{provider:"strava",operation:"revoke"})).status()).toBe(502);
+    const {rows:[pending]}=await db.query("select credentials,expires_at from training_connections where club=$1",[club]);
+    expect(pending.credentials).not.toBe(saved.credentials);
+    expect(pending.expires_at.getFullYear()).toBeGreaterThan(2026);
+    expect(await read(job())).toEqual({processed:0});
+    expect(await read(post("connection-action",{provider:"strava",operation:"retry"}))).toEqual({status:"revoke-pending"});
+    expect((await db.query("select status from workouts where id=$1",[pair.imported])).rows).toEqual([{status:"discarded"}]);
+    failRevoke=false;
     await read(post("connection-action",{provider:"strava",operation:"revoke"}));
     expect(revokes).toBe(1);
     expect(await read(request.post(hook,{data:{...event,aspect_type:"update"}}))).toEqual({queued:false});
     expect(await read(job())).toEqual({processed:0});
     expect(await read(post("connection-action",{provider:"strava",operation:"retry"}))).toEqual({status:"inactive"});
-    expect({refreshes,details,pages}).toEqual({refreshes:1,details:1,pages:2});
+    expect({refreshes,details,pages}).toEqual({refreshes:2,details:1,pages:2});
     expect((await history()).items).toEqual(merged);
     const connect=async(code:string)=>{
       const {url}=await read<{url:string}>(post("strava-connect",{}));

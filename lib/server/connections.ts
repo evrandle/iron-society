@@ -15,6 +15,7 @@ type Connection={id:string;club:string;athlete:string;timezone:string;provider:P
 type Activity={external:string;name:string;sport:string;start:Date;seconds:number;meters:number};
 const sports:Record<string,string>={Run:"Run",TrailRun:"Run",VirtualRun:"Run",Walk:"Walk",Hike:"Hike",Ride:"Bike",MountainBikeRide:"Bike",
   GravelRide:"Bike",VirtualRide:"Bike",NordicSki:"Ski",AlpineSki:"Ski",BackcountrySki:"Ski",Rowing:"Row",VirtualRow:"Row",Swim:"Swim"};
+const revokePending="Strava revocation pending";
 const scope=(c:{club:string;athlete:string})=>`strava:${c.club}:${c.athlete}`;
 const locked=async(client:PoolClient,club:string,athlete:string,provider:Provider)=>{
   await client.query("select id from athletes where id=$1 for update",[athlete]);
@@ -143,6 +144,7 @@ export async function syncStrava(club:string,athlete:string,force=false){
   return transaction(async client=>{
     const c=await locked(client,club,athlete,"strava");
     if(!c||c.status!=="active"||!c.external_owner)return {status:"inactive"};
+    if(c.error===revokePending)return {status:"revoke-pending"};
     if(c.next_sync&&+c.next_sync>+now()&&(!force||c.error==="Provider rate limit"))return {status:"deferred"};
     const {rows:events}=await client.query<Pending>(`select event_key,object_id,object_type,aspect
       from connection_events where owner_id=$1 and processed_at is null order by observed_at,event_key limit 20`,[c.external_owner]);
@@ -194,8 +196,9 @@ export async function runConnectionJobs(){
   await db.query("delete from connection_states where expires_at<=$1",[now()]);
   await db.query("delete from connection_events where processed_at is not null and processed_at < $1",[new Date(+now()-30*86400_000)]);
   const {rows}=await db.query<{club:string;athlete:string}>(`select t.club,t.athlete from training_connections t join memberships m on (m.club,m.athlete)=(t.club,t.athlete)
-    where m.status='active' and t.provider='strava' and t.status='active' and (t.next_sync is null or t.next_sync<=$1)
-    order by t.next_sync nulls first,t.id limit 5`,[now()]);
+    where m.status='active' and t.provider='strava' and t.status='active' and t.error is distinct from $2
+      and (t.next_sync is null or t.next_sync<=$1)
+    order by t.next_sync nulls first,t.id limit 5`,[now(),revokePending]);
   const results=[];
   for(const c of rows)results.push(await syncStrava(c.club,c.athlete));
   return {processed:results.length};
@@ -205,7 +208,7 @@ export async function changeConnection(c:ClubContext,input:z.infer<typeof connec
     if(input.provider!=="strava")throw new Problem(400,"Start Apple Health sync from the companion.");
     return syncStrava(c.id,c.athlete,true);
   }
-  return transaction(async client=>{
+  const result=await transaction(async client=>{
     const conn=await locked(client,c.id,c.athlete,input.provider);
     if(!conn)throw new Problem(404,"Connection not found.");
     if(input.operation==="delete-data"){
@@ -213,14 +216,20 @@ export async function changeConnection(c:ClubContext,input:z.infer<typeof connec
       return {status:"disconnected"};
     }
     if(input.operation==="revoke"&&conn.provider==="strava"&&conn.status==="active"){
-      try{await stravaAPI("/oauth/deauthorize",await accessToken(client,conn),"POST");}
+      let access:string|undefined;
+      try{access=await accessToken(client,conn);await stravaAPI("/oauth/deauthorize",access,"POST");}
       catch(e){
-        if(!(e instanceof ProviderError)||![401,403].includes(e.status))throw new Problem(502,"Strava revocation did not complete. Retry or revoke the app in Strava settings.");
+        if(!access||!(e instanceof ProviderError)||![401,403].includes(e.status)){
+          await client.query("update training_connections set error=$2,next_sync=null where id=$1",[conn.id,revokePending]);
+          return {status:"revoke-pending"};
+        }
       }
     }
     await disable(client,conn,input.operation==="revoke"?"revoked":"disconnected",input.operation==="revoke");
     return {status:input.operation==="revoke"?"revoked":"disconnected"};
   });
+  if(result.status==="revoke-pending")throw new Problem(502,"Strava revocation did not complete. Retry or revoke the app in Strava settings.");
+  return result;
 }
 export async function connections(c:ClubContext){
   const {rows}=await db.query<{provider:Provider;status:string;scopes:string[];last_sync:string|null;next_sync:string|null;error:string|null}>(`
