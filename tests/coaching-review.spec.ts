@@ -82,7 +82,7 @@ test("old bulletins skip ended events when displaying the next event",async({req
 });
 
 test("a limited plan shows lower effort targets from preview through workout logging",async({page})=>{
-  const {club,today,get}=await clubFor(page.request);
+  const {club,today,get,post}=await clubFor(page.request);
   const monday=DateTime.fromISO(today).startOf("week").plus({weeks:1}).toISODate()!;
   const nav=page.getByRole("navigation",{name:"Primary",exact:true});
   await page.goto(`/home/club/${club}`);
@@ -107,4 +107,5 @@ test("a limited plan shows lower effort targets from preview through workout log
   const workout=await read<FullWorkout>(get(`workout?id=${id}`));
   expect(workout.draft.rows[0].targetEffort).toBe(3);
   expect(workout.draft.rows[0].effort).toBeUndefined();
+  await read(post("discard",{id}));
 });
