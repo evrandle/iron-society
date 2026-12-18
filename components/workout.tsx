@@ -118,6 +118,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
         const next=current.current;
         if(next) await persist({...next,startRequestedAt:saved.started_at?undefined:next.startRequestedAt,
           dirty:next.draft!==snapshot.draft||(!saved.started_at&&!!next.startRequestedAt)||!!next.pending,workout:{...next.workout,...saved}});
+        if(snapshot.startRequestedAt&&saved.started_at)void refresh().catch(()=>undefined);
       } catch(e) {
         await clearBlockedStart(e,snapshot.startRequestedAt);
         if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
@@ -125,7 +126,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
       } finally {saving.current=false;}
     },model.startRequestedAt?0:650);
     return()=>clearTimeout(timer);
-  },[active,club.id,complete,conflict,id,model,offline,persist,clearBlockedStart]);
+  },[active,club.id,complete,conflict,id,model,offline,persist,refresh,clearBlockedStart]);
   if(!model) return <State title={denied?"Workout unavailable":error?"Could not load the workout":"Opening your workout…"}>{error&&<p>{error}</p>}{error&&<button className="button" onClick={()=>void load()}>Try again</button>}<Link href="/train" className="button">Back to Train</Link></State>;
   const {workout,draft:details,pending}=model;
   const startedAt=workout.started_at??model.startRequestedAt??null;
