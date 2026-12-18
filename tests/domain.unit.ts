@@ -7,6 +7,17 @@ import { platesFor } from "../lib/plates";
 import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
 import { rankPoints,roundRobin,uniqueDistance } from "../lib/traditions";
 import { groupFeedRows,type FeedRow } from "../lib/group-sessions";
+import { placementInput } from "../lib/server/plans";
+
+describe("workout placements",()=>{
+  it("accepts a reusable template or a valid workout prescription for a calendar date",()=>{
+    const due="2026-12-24";
+    expect(placementInput.safeParse({due,source:{template:"00000000-0000-4000-8000-000000000001"}}).success).toBe(true);
+    const source={name:"Easy run",exercises:[{name:"Run",kind:"cardio",sets:1,reps:5,rest:0,seconds:600}]};
+    expect(placementInput.parse({due,source})).toMatchObject({due,source});
+    expect(placementInput.safeParse({due,source:{...source,exercises:[]}}).success).toBe(false);
+  });
+});
 
 describe("group session feed",()=>{
   it("keeps participant results inside one post without merging their identities",()=>{

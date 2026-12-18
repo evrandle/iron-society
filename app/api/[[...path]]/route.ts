@@ -8,7 +8,7 @@ import { importHistory } from "@/lib/server/imports";
 import { csvInput } from "@/lib/csv";
 import { changeSeason, competition, saveSeason, seasonActionInput, seasonInput } from "@/lib/server/competition";
 import { acceptInvite, clubFor, clubInput, clubsFor, createClub, createInvite, eraseAccount, leaveClub, manageMember, membershipInput, previewInvite, profileInput, revokeInvite, updateProfile } from "@/lib/server/membership";
-import { copyOccurrence, favoriteTemplate, groupInput, groupWorkoutInput, joinPlan, moveInput, moveOccurrence, planInput, planMeetup, publishPlan, rsvp, saveTemplate, setMeetupWorkout, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
+import { copyOccurrence, deleteTemplate, favoriteTemplate, groupInput, groupWorkoutInput, joinPlan, moveInput, moveOccurrence, placementInput, placeWorkout, planInput, planMeetup, publishPlan, removePlacement, rsvp, saveTemplate, setMeetupWorkout, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
 import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
 import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
 import { date,uuid } from "@/lib/training";
@@ -201,6 +201,9 @@ async function run(request:NextRequest) {
         case "revoke-invite": await revokeInvite(c,uuid.parse(body.id)); break;
         case "member": await manageMember(c,membershipInput.parse(body)); break;
         case "template": return reply(await saveTemplate(c,templateInput.parse(body),actor.units));
+        case "delete-template": await deleteTemplate(c,uuid.parse(body.id),z.number().int().positive().parse(body.version)); break;
+        case "place-workout": return reply(await placeWorkout(c,placementInput.parse(body),actor.units));
+        case "remove-placement": await removePlacement(c,uuid.parse(body.id),z.number().int().positive().parse(body.version)); break;
         case "favorite": return reply(await favoriteTemplate(c,uuid.parse(body.id),z.boolean().parse(body.on)));
         case "publish": return reply(await publishPlan(c,planInput.parse(body),actor.units));
         case "join-plan": return reply(await joinPlan(c,uuid.parse(body.id),actor.units,z.record(z.string().max(100),z.number().min(0).max(2000).nullable()).parse(body.overrides??{}),z.boolean().parse(body.replaceFuture??false)));

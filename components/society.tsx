@@ -6,7 +6,7 @@ import { api,APIError,local,navigate } from "@/lib/client";
 import type { Action,Bootstrap,Club,Dashboard,InvitationPreview } from "@/lib/view";
 import { Form,Header,Icon,initials,Link,State,value } from "./common";
 import { Calendar,Home } from "./clubhouse";
-import { Train } from "./plans";
+import { Train,WorkoutDesigner } from "./plans";
 import { WorkoutEditor,type LocalWorkout } from "./workout";
 import { Clubhouse,Progress,Settings } from "./people";
 import { Competition } from "./competition";
@@ -132,7 +132,8 @@ export default function Society(){
   const running=data?.running;
   const staleProgress=selected==="progress"&&data&&error&&!(error instanceof APIError&&[401,403,404].includes(error.status));
   const retryButton=<button className="button" disabled={retrying} onClick={()=>void retry()}>{retrying?"Retrying…":"Try again"}</button>;
-  const activeHref=running?`/train/session/${running.id}`:"/train";
+  const activeHref=running?`/train/session/${running.id}`:"/design";
+  const onPlaced=(date:string)=>{setWeek(DateTime.fromISO(date).startOf("week").toISODate()!);navigate("/calendar");};
   return <div className="layout">
     <aside className="sidebar">
       <Link href="/home" className="brand"><Badge/><span>IRON<br/>SOCIETY<small>ATHLETIC CLUB</small></span></Link>
@@ -150,7 +151,8 @@ export default function Society(){
          !sessionRoute&&!offline?<State title="Opening your workout…"/>:<WorkoutEditor key={`${club.id}:${workoutId}`} id={workoutId} club={club} profile={profile} latest={data?.latest??{}} refresh={refresh} today={data?.today??DateTime.now().toISODate()!}/>:
          error&&!staleProgress?<State title={error instanceof APIError&&error.status===403?"Access denied":selected==="progress"?"Could not load Progress":"Could not load the clubhouse"}><p>{error.message}</p><div className="actions">{retryButton}<button className="button" onClick={()=>void reloadBoot().then(()=>{setError(null);navigate("/home");}).catch(setError)}>Refresh memberships</button></div></State>:
          !data?<State title={selected==="progress"?"Loading Progress…":"Opening the clubhouse…"}><p>Loading training data.</p></State>:
-         selected==="train"?<Train key={club.id} club={club.id} data={data} profile={profile} action={action} start={start}/>:
+         selected==="design"?<WorkoutDesigner key={club.id} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced}/>:
+         selected==="train"?<Train key={`${club.id}:${path}`} initialTab={path==="/train/templates"?"templates":"planned"} club={club.id} data={data} profile={profile} action={action} start={start} onPlaced={onPlaced}/>:
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
          selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
          selected==="club"?<Clubhouse key={club.id} data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:

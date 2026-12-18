@@ -6,8 +6,9 @@ import { summarize } from "../workout-math";
 import { detachCandidate } from "./connections";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
+import { resolveDesign,workoutDesignInput } from "./plans";
 
-export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),units});
+export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),design:workoutDesignInput.optional(),units});
 export const draftInput=z.object({id:uuid,version:z.number().int().positive(),draft});
 const completionInput=draftInput.extend({operation:uuid,visibility:sharing});
 export const finishInput=completionInput.extend({finishedAt:z.iso.datetime().optional()});
@@ -72,6 +73,10 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
       rows=plan.prescription.exercises;
       mode=plan.prescription.units;
       name=plan.title;
+    }else if(input.design){
+      const design=await resolveDesign(client,c,input.design,mode);
+      rows=design.exercises;
+      name=design.name;
     }
     const current=DateTime.fromJSDate(now(),{zone:c.timezone});
     if(input.date && input.date>current.toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");

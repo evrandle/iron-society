@@ -2,13 +2,94 @@ import { expect,test,type APIResponse } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DateTime } from "luxon";
-import type { Bootstrap,Dashboard } from "../lib/view";
+import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
 
 async function read<T>(response:Promise<APIResponse>):Promise<T>{
   const result=await response;
   expect(result.ok(),await result.text()).toBe(true);
   return await result.json() as T;
 }
+
+test("Home designer saves a template and places flexible workouts with safe calendar edits",async({page,playwright,baseURL})=>{
+  await page.setViewportSize({width:360,height:800});
+  const client=page.request;
+  await read(client.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const clubName=`Designer ${randomUUID().slice(0,8)}`;
+  const {id:club}=await read<{id:string}>(client.post("/api/create-club",{data:{name:clubName,timezone:"UTC"}}));
+  const endpoint=(name:string)=>`/api/${name}?club=${club}`;
+  const dashboard=()=>read<Dashboard>(client.get(endpoint("dashboard")));
+  const post=(name:string,data:object)=>client.post(endpoint(name),{data});
+  const {today}=await dashboard();
+  const tuesday=DateTime.fromISO(today).startOf("week").plus({weeks:1,days:1}).toISODate()!;
+  const thursday=DateTime.fromISO(tuesday).plus({days:2}).toISODate()!;
+  const title="Bench and intervals";
+  await page.goto("/home");
+  await page.getByRole("button",{name:"More",exact:true}).click();
+  await page.locator(".more-menu").getByRole("combobox").selectOption({label:clubName});
+  const launch=page.locator(".hero").getByRole("link",{name:"Start workout",exact:true});
+  await launch.focus();
+  await page.keyboard.press("Enter");
+  const designer=page.locator(".editor-panel");
+  await expect(designer.getByRole("heading",{name:"Design a workout"})).toBeFocused();
+  await designer.getByLabel("Workout name").fill(title);
+  await designer.getByLabel("Fixed load (lb)").fill("115");
+  await designer.getByRole("button",{name:"Add cardio"}).click();
+  const cardio=designer.getByRole("group",{name:/Cardio prescription/});
+  await cardio.getByLabel("Movement").fill("Run");
+  await cardio.getByLabel("Distance (mi)").fill("1");
+  await cardio.getByLabel("Duration (seconds)").fill("600");
+  await cardio.getByLabel("Target pace").fill("10:00/mi");
+  await cardio.getByLabel("Rest (seconds)").fill("30");
+  await designer.getByLabel("Template visibility").selectOption("club");
+  await designer.getByRole("button",{name:"Save template"}).click();
+  await expect(designer.getByRole("status")).toHaveText("Template saved.");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  const template=(await dashboard()).templates.find(t=>t.name===title)!;
+  expect(template).toMatchObject({visibility:"club",exercises:[{load:115},{distance:1,seconds:600,pace:"10:00/mi",rest:30}]});
+  const outsider=await playwright.request.newContext({baseURL});
+  try{
+    await read(outsider.post("/api/demo-login",{data:{email:"bea@iron.example"}}));
+    const {path}=await read<{path:string}>(post("invite",{}));
+    await read(outsider.post("/api/accept-invite",{data:{token:path.split("/").at(-1)}}));
+    expect((await read<Dashboard>(outsider.get(endpoint("dashboard")))).templates).toMatchObject([{id:template.id}]);
+  }finally{await outsider.dispose();}
+  await designer.getByLabel("Workout date").fill(tuesday);
+  await designer.getByRole("button",{name:"Place on calendar"}).click();
+  const chip=page.locator(".mobile-agenda").getByRole("button",{name:title,exact:true});
+  await expect(chip).toBeVisible();
+  await chip.click();
+  const details=page.locator(".edit-occurrence");
+  await details.getByLabel("New date").fill(thursday);
+  await details.getByRole("button",{name:"Reschedule"}).click();
+  await expect(chip.locator("xpath=ancestor::section").getByRole("heading")).toContainText("Thu");
+  let placed=(await dashboard()).occurrences.find(o=>o.title===title)!;
+  expect(placed).toMatchObject({due:thursday,original_due:thursday,flexible:true});
+  await chip.click();
+  await details.getByRole("button",{name:"Remove from calendar"}).click();
+  await expect(chip).toHaveCount(0);
+  await page.getByRole("link",{name:"Browse templates"}).click();
+  const row=page.locator("details").filter({has:page.getByText(title,{exact:true})});
+  await row.locator("summary").click();
+  await row.getByLabel("Workout date").fill(tuesday);
+  await row.getByRole("button",{name:"Place on calendar"}).click();
+  await chip.click();
+  await details.getByRole("button",{name:"Start workout",exact:true}).click();
+  await expect(page).toHaveURL(/\/train\/session\//);
+  const id=page.url().split("/").at(-1)!;
+  const active=await read<FullWorkout>(client.get(`${endpoint("workout")}&id=${id}`));
+  expect(active.draft.rows.map(r=>r.exercise)).toContain("Run");
+  const blocked=async()=>{
+    placed=(await dashboard()).occurrences.find(o=>o.title===title)!;
+    expect((await post("remove-placement",{id:placed.id,version:placed.version})).status()).toBe(409);
+    expect((await post("move",{id:placed.id,version:placed.version,due:thursday})).status()).toBe(404);
+  };
+  await blocked();
+  await read(post("finish",{id,version:active.version,operation:randomUUID(),visibility:"private",
+    draft:{...active.draft,rows:active.draft.rows.map((r,i)=>({...r,done:i===0}))}}));
+  await blocked();
+  await read(post("delete-template",{id:template.id,version:template.version}));
+  expect((await dashboard()).occurrences.find(o=>o.id===placed.id)?.completed).toBe(id);
+});
 
 for(const viewport of [{width:360,height:800,name:"mobile"},{width:1440,height:900,name:"desktop"}]){
   test(`planning and calendar regressions · ${viewport.name}`,async({page,playwright,baseURL})=>{
@@ -110,6 +191,7 @@ for(const viewport of [{width:360,height:800,name:"mobile"},{width:1440,height:9
       const plan=current.plans.find(row=>row.id===v1)!;
       await read(post("publish",{...input,plan:plan.plan,expectedVersion:1,lighter:[2],exercises:[{...exercises[0],sets:4,rest:90},...exercises.slice(1)]},true));
       await go("Train");
+      await page.getByText("Existing club plans",{exact:true}).click();
       const v2=page.locator("details.plan-row").filter({hasText:`${title} · v2`});
       await v2.locator(":scope > summary").click();
       const diff=v2.locator(".plan-diff");

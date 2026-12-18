@@ -49,7 +49,7 @@ Open **Connections** (in **More** on mobile). The web app works without provider
 
 ## Five-minute walkthrough
 
-1. As Alex, open Home and start today's strength session. Check off a set; open Calendar and use **Resume workout** to return to your draft.
+1. As Alex, open Home and choose **Start scheduled workout** to log today's strength session. Check off a set; open Calendar and use **Resume workout** to return to your draft.
 2. In Bea's independent session, start her corresponding scheduled workout. Compare the first exercise: Alex sees 205 lb; Bea sees 170 lb, scaled to their seeded results.
 3. Complete a set as Bea and choose **Finish workout → Confirm Finish**, keeping it club-visible. Alex should see the update on Home within eight seconds and can clap for it.
 4. From Bea's summary, choose **Edit workout**, make it private, and save. Alex's activity and club totals no longer include that workout.
@@ -61,9 +61,15 @@ Use a production build to verify offline reload: run `npm run build && npm run s
 
 In **Train → History**, download the CSV template to import historical strength or cardio. Map the columns, check the error and duplicate preview, then confirm. Imports start private. Only exact repeats of earlier imports are recognized as duplicates; review suspected matches to manually entered workouts before importing.
 
+### Design and schedule workouts
+
+On **Home → Start workout**, add strength and cardio exercises, set targets and rest, then choose **Save template**, **Place on calendar** with a date, or **Start now**. In **Train → Templates**, place or start any visible template, duplicate it, or edit and delete your own. Templates are private unless shared with the club. Calendar placements are independent copies; changing or deleting a template does not alter workouts already scheduled or logged.
+
+Open a personal workout on **Calendar** to reschedule it or remove it before starting. Previously published plan versions are copied to templates; their existing occurrences, dates and history are preserved.
+
 ### Group workouts
 
-On **Calendar → Group meetups**, schedule a meetup and attach a template or a published plan session. The host can change or remove the attachment before the meetup date. RSVP **Going** to add a personal session to your calendar; percentage-based loads and paces use your own training history. **Can’t go** removes an unstarted session, but does not delete workouts already started or saved. RSVPing again does not create a second session.
+On **Calendar → Group meetups**, schedule a meetup and attach a template. The host can change or remove the attachment before the meetup date. RSVP **Going** to add a personal session to your calendar; percentage-based loads and paces use your own training history. **Can’t go** removes an unstarted session, but does not delete workouts already started or saved. RSVPing again does not create a second session.
 
 Each attendee logs independently and selects their own visibility. The meetup shows who’s going and visible results. The home feed combines club-shared results into one **Group session** post; private results stay out of the club feed. Demo Mode seeds **Foundry Group Strength** with Alex and Bea.
 
@@ -74,7 +80,7 @@ Each attendee logs independently and selects their own visibility. The meetup sh
 3. As an owner or commissioner, choose **Draft a season**, set a Monday start, tests, anchors, and at least one dated challenge. Opening enrollment freezes the rules. Members enroll with club-visible goals and committed weeks; late entrants are exhibition-only.
 4. Lock commitments, enter due challenge scores, and grant session exemptions without entering health details. When the season has ended, start the 72-hour review, then finalize. Later corrections need a reason and create a new revision. If supporting evidence stops being public, the affected standing is hidden even if it appeared in a final snapshot.
 
-Live adherence includes only eligible planned sessions committed by the start of their club week. Extra workouts do not increase adherence. Club-visible results establish common-test baselines from the preceding 28 days, or from week one if a test has no history. The demo includes a prior archive rehearsal, not a precomputed championship award history.
+Live adherence counts calendar workouts placed by the start of their club week, with no required weekdays. Moving or removing a placement before its week starts can change that week's commitments; after the week starts, a locked commitment stays in its original week. Extra workouts and same-week additions do not increase adherence. Club-visible results establish common-test baselines from the preceding 28 days, or from week one if a test has no history. The demo includes a prior archive rehearsal, not a precomputed championship award history.
 
 ### Challenges, matchups and club history
 
