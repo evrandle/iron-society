@@ -11,7 +11,8 @@ async function read<T>(response:Promise<APIResponse>):Promise<T>{
   return await result.json() as T;
 }
 
-test("same-title previews stay bound to their placement and record the week of Start",async({request})=>{
+test("same-title previews stay bound to their placement and record the week of Start",async({page})=>{
+  const request=page.request;
   await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
   const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Preview identity ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
   const post=(action:string,data:object)=>request.post(`/api/${action}?club=${club}`,{data});
@@ -33,11 +34,26 @@ test("same-title previews stay bound to their placement and record the week of S
     finally{await db.end();}
     const preview=await get(b.id);
     const startedAt=new Date().toISOString();
-    await read(post("draft",{id:b.id,version:preview.version,draft:preview.draft,startedAt}));
+    await page.goto(`/train/session/${b.id}`);
+    await expect(page.getByRole("button",{name:"Start",exact:true})).toBeVisible();
+    expect(preview.local_date).not.toBe(today);
+    await page.clock.setFixedTime(new Date(startedAt));
+    await page.getByRole("button",{name:"Start",exact:true}).click();
+    await expect.poll(async()=>(await get(b.id)).started_at).toBe(startedAt);
     expect(await get(b.id)).toMatchObject({local_date:today,performed_at:startedAt,started_at:startedAt,occurrence:second.id});
     const blocked=await open(first.id);
     expect(blocked.status()).toBe(409);
     expect(await blocked.json()).toMatchObject({error:"Finish or resume your active workout first.",details:{activeWorkout:b.id}});
+    await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+    await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+    await page.getByRole("button",{name:"Confirm Finish",exact:true}).click();
+    await page.getByRole("button",{name:"Edit workout",exact:true}).click();
+    await expect(page.getByLabel("Workout date")).toHaveValue(today);
+    await page.getByLabel("Workout title").fill("Corrected title");
+    const correction=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/edit");
+    await page.getByRole("button",{name:"Save changes",exact:true}).click();
+    expect((await correction).postDataJSON()).not.toHaveProperty("date");
+    await expect.poll(async()=>await get(b.id)).toMatchObject({title:"Corrected title",local_date:today,performed_at:startedAt});
   }finally{
     await Promise.all([read(post("discard",{id:a.id})),read(post("discard",{id:b.id}))]);
   }

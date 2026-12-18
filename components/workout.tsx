@@ -160,7 +160,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     if(cleanSummary.observations.length===0&&!clean.rows.some(row=>row.done&&(row.kind==="cardio"?(row.seconds??0)>0:(row.reps??0)>0))){setError("Complete at least one set or cardio segment first.");return;}
     if(editing) {
       setBusy(true);setError("");
-      try{await api("edit",club.id,{id,version:workout.version,draft:clean,operation:crypto.randomUUID(),visibility,date,title});await local("delete",id).catch(()=>undefined);await load();setEditing(false);void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+      try{await api("edit",club.id,{id,version:workout.version,draft:clean,operation:crypto.randomUUID(),visibility,date:date!==workout.local_date?date:undefined,title});await local("delete",id).catch(()=>undefined);await load();setEditing(false);void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
     } else if(!snapshot.pending){
       await persist({...snapshot,draft:clean,dirty:true,pending:{operation:crypto.randomUUID(),visibility,finishedAt:new Date().toISOString()}});
       if(navigator.onLine) await complete();
@@ -181,7 +181,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       {!!workout.milestones?.length&&<p className="tag record"><Icon name="record" size={14}/> New personal record · {workout.milestones.join(", ").replaceAll("-"," ")}</p>}
       <div className="summary-grid"><div><b>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</b><small>Work volume</small></div><div><b>{finished}</b><small>Completed sets / segments</small></div>{summary.moving>0&&<div><b>{formatTime(summary.moving)}</b><small>Moving time · {formatNumber(fromMillimeters(summary.distance,details.units),2)} {unitD}</small></div>}</div>
       {summary.observations.map(item=><p key={`${item.metric}:${item.protocol}`}>{item.metric.replaceAll("-"," ")} · {item.protocol==="strict-v1"?item.value:`${formatNumber(fromGrams(item.value,details.units),1)} ${unit}`} {item.protocol==="estimated-v1"?"estimated max":item.protocol==="tested-v1"?"tested single":"strict reps"}</p>)}
-      <div className="actions"><button className="button" onClick={()=>setEditing(true)}>Edit workout</button><Link href="/calendar" className="button">Next scheduled session</Link></div></section>}
+      <div className="actions"><button className="button" onClick={()=>{setDate(workout.local_date);setEditing(true);}}>Edit workout</button><Link href="/calendar" className="button">Next scheduled session</Link></div></section>}
     {editing&&<section className="card card-pad form-grid"><label>Workout title<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Workout date<input type="date" value={date} max={today} onChange={e=>setDate(e.target.value)}/></label></section>}
     <section className="card card-pad sets"><div className="section-line"><div><span className="eyebrow">{active?"THE WORKING SETS":"SESSION LOG"}</span><h2>{setsHeading}</h2></div><span className="tag">{unit.toUpperCase()} / {unitD.toUpperCase()}</span></div>
       {details.rows.length===0&&<Empty>Add a lift or cardio segment to start logging.</Empty>}
