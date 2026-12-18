@@ -59,16 +59,16 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     const {id:plan}=await read<{id:string}>(post(owner,"publish",{title:"Four committed sessions",start:first,weeks:1,weekdays:[1,2,3,4],exercises}));
     const sessions=await read<{id:string;due:string}[]>(post(member,"join-plan",{id:plan}));
     await db.query("update occurrences set committed_at=$2 where plan_version=$1",[plan,start.minus({days:1}).toJSDate()]);
-    const finish=async(date:string,occurrence?:string)=>{
-      const {id:workout}=await read<{id:string}>(post(member,"start",{operation:randomUUID(),date,occurrence,title:"Extra training",units:"imperial",exercises}));
+    const finish=async(date:string,occurrence?:string,work=exercises)=>{
+      const {id:workout}=await read<{id:string}>(post(member,"start",{operation:randomUUID(),date,occurrence,title:"Extra training",units:"imperial",exercises:work}));
       const fresh=await read<FullWorkout>(member.get(`/api/workout?club=${club}&id=${workout}`));
       await read(post(member,"finish",{id:workout,version:fresh.version,operation:randomUUID(),visibility:"club",
         draft:{...fresh.draft,rows:fresh.draft.rows.map(row=>({...row,done:true}))}}));
+      return workout;
     };
     for(const session of sessions.slice(0,3))await finish(session.due,session.id);
     await finish(first);
-    await finish(first);
-    await testResult(216,first);
+    const benchmark=await finish(first,undefined,[{...exercises[0],name:"Bench press",load:216,reps:1}]);
     await testResult(2000,first,"5k");
     await testResult(1900,start.plus({weeks:1}).toISODate()!,"5k");
     await testResult(200,today);
@@ -91,6 +91,10 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     expect(final.season).toMatchObject({state:"final",revision:1});
     expect(final.revisions.map(row=>row.revision)).toEqual([1]);
     expect(final.board[0]).toMatchObject({rank:1,provisional:false,scores:{adherence:100,challenges:100}});
+    const finished=await read<FullWorkout>(member.get(`/api/workout?club=${club}&id=${benchmark}`));
+    await read(post(member,"edit",{id:benchmark,version:finished.version,operation:randomUUID(),visibility:"club",
+      title:finished.title,draft:{...finished.draft,note:"Note added after finalization"}}));
+    expect((await view()).board).toEqual(final.board);
     await testResult(234,first);
     expect((await view()).board).toEqual(final.board);
     expect((await change("event",{athlete,event:"Opening challenge",score:95})).status()).toBe(409);
