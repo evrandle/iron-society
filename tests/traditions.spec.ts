@@ -1,0 +1,110 @@
+import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { DateTime } from "luxon";
+import pg from "pg";
+import type { TraditionsView } from "../lib/server/traditions";
+import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
+
+async function read<T>(pending:Promise<APIResponse>):Promise<T>{
+  const response=await pending;
+  expect(response.ok(),`${response.status()} ${await response.text()}`).toBe(true);
+  return response.json() as Promise<T>;
+}
+
+test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history and share privacy",async({page,playwright,baseURL})=>{
+  const clients:APIRequestContext[]=[];
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+  await db.connect();
+  try{
+    const owner=page.request;
+    const login=async(context:APIRequestContext,key:string)=>{
+      await read(context.post("/api/demo-login",{data:{email:`${key}@iron.example`}}));
+      return (await read<Bootstrap>(context.get("/api/bootstrap"))).actor!;
+    };
+    const alex=await login(owner,"alex");
+    const {id:club}=await read<{id:string}>(owner.post("/api/create-club",{data:{name:`Rivalries ${randomUUID().slice(0,8)}`,timezone:"America/Los_Angeles"}}));
+    const post=(context:APIRequestContext,path:string,data:object)=>context.post(`/api/${path}?club=${club}`,{data});
+    const actors=[{context:owner,id:alex.id,name:alex.name}];
+    for(const key of ["bea","cal","dani","eli"]){
+      const context=await playwright.request.newContext({baseURL});clients.push(context);
+      const actor=await login(context,key);
+      const invite=await read<{path:string}>(post(owner,"invite",{}));
+      await read(context.post("/api/accept-invite",{data:{token:invite.path.split("/").at(-1)}}));
+      actors.push({context,id:actor.id,name:actor.name});
+    }
+    const bea=actors[1],cal=actors[2];
+    const today=(await read<Dashboard>(owner.get(`/api/dashboard?club=${club}`))).today;
+    const action=(context:APIRequestContext,id:string,op:string,fields={})=>post(context,"club-event-action",{id,op,...fields});
+    const view=(context=owner)=>read<TraditionsView>(context.get(`/api/traditions?club=${club}`));
+    const event=async(id:string,context=owner)=>(await view(context)).events.find(e=>e.id===id)!;
+    const monday=DateTime.fromISO(today).startOf("week").plus({weeks:1});
+    const {id:rotation}=await read<{id:string}>(post(owner,"club-event",{name:"Five-way rotation",starts:monday.toISODate(),
+      ends:monday.plus({weeks:5}).minus({days:1}).toISODate(),rules:{kind:"matchups",participants:actors.map(a=>a.id)}}));
+    for(const a of actors)await read(action(a.context,rotation,"enter"));
+    const {matches}=await event(rotation);
+    expect(matches).toHaveLength(5);
+    for(const a of actors){
+      const opponents=matches.flatMap(r=>r.pairs.filter(p=>p.left===a.name||p.right===a.name).map(p=>p.left===a.name?p.right:p.left));
+      expect(opponents.filter(p=>p===null)).toHaveLength(1);
+      expect(new Set(opponents.filter(Boolean)).size).toBe(4);
+    }
+
+    const saturday=monday.plus({days:5});
+    const {id:combine}=await read<{id:string}>(post(owner,"club-event",{name:"Foundry combine test",starts:saturday.toISODate(),
+      ends:saturday.plus({days:1}).toISODate(),rules:{kind:"combine",participants:[bea.id,cal.id],judges:[],alternatives:true,
+        disciplines:[{name:"Mile",protocol:"measured-outdoor-v1",direction:-1,day:0,heat:"09:00",attempts:2,rest:15}]}}));
+    for(const a of [bea,cal])await read(action(a.context,combine,"enter"));
+    await db.query("update club_events set starts=$2,ends=$2 where id=$1",[combine,today]);
+    const attempt={operation:randomUUID(),athlete:bea.id,discipline:"Mile",value:410};
+    await read(action(owner,combine,"attempt",attempt));
+    await read(action(owner,combine,"attempt",attempt));
+    const second={...attempt,operation:randomUUID(),athlete:cal.id,value:425};
+    await read(action(owner,combine,"attempt",second));
+    await read(action(cal.context,combine,"confirm",{attempt:second.operation}));
+    await read(action(bea.context,combine,"dispute",{attempt:attempt.operation}));
+    const before=await event(combine);
+    expect(before.standings.find(p=>p.athlete===cal.id)).toMatchObject({rank:1,score:100});
+    expect(before.standings.find(p=>p.athlete===bea.id)).toMatchObject({rank:null,score:null});
+    expect((await action(cal.context,combine,"resolve",{attempt:attempt.operation,accept:true,reason:"Verified result"})).status()).toBe(403);
+    const decision={attempt:attempt.operation,accept:true,reason:"Verified published protocol"};
+    await read(action(owner,combine,"resolve",decision));
+    const after=await event(combine);
+    expect(after.standings.map(p=>[p.athlete,p.rank,p.score])).toEqual([[bea.id,1,100],[cal.id,2,0]]);
+    expect((await action(owner,combine,"resolve",decision)).status()).toBe(409);
+    expect((await event(combine)).standings).toEqual(after.standings);
+    expect(after.attempts).toHaveLength(2);
+
+    const {id:route}=await read<{id:string}>(post(owner,"club-event",{name:"Coast relay test",starts:today,ends:today,
+      rules:{kind:"challenge",format:"cooperative",participants:[bea.id],measure:{mode:"distance",miles:5,from:"Foundry",to:"Coast",milestones:[1,3]}}}));
+    await read(action(bea.context,route,"enter"));
+    await read(post(bea.context,"test",{metric:"bench-press",value:100,date:DateTime.fromISO(today).minus({days:2}).toISODate(),visibility:"club",units:"imperial"}));
+    const {id:workoutId}=await read<{id:string}>(post(bea.context,"start",{operation:randomUUID(),date:today,title:"Private details test",
+      units:"imperial",exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5,load:200,rest:0},{name:"Run",kind:"cardio",sets:1,reps:1,distance:2,seconds:1200,rest:0}]}));
+    const workout=await read<FullWorkout>(bea.context.get(`/api/workout?club=${club}&id=${workoutId}`));
+    const payload={id:workoutId,version:workout.version,operation:randomUUID(),visibility:"club",
+      draft:{...workout.draft,note:"Never include this note in share output.",rows:workout.draft.rows.map(row=>({...row,done:true}))}};
+    const complete=await read<{milestones:string[];version:number}>(post(bea.context,"finish",payload));
+    expect(complete.milestones).toEqual(["bench-press"]);
+    expect(await read(post(bea.context,"finish",payload))).toEqual(complete);
+    expect(await event(route)).toMatchObject({totalMiles:2,contributions:[{athlete:bea.id,miles:2}],standings:[{score:40}]});
+
+    const award=(athlete:string)=>post(owner,"club-event-action",{op:"award",kind:"belt",name:"Coast belt",athlete});
+    await read(award(bea.id));await read(award(cal.id));
+    expect((await view()).awards.map(a=>a.recipient)).toEqual([cal.name,bea.name]);
+    const share={id:workoutId,title:false,distance:true,note:true};
+    expect((await post(owner,"workout-share-card",share)).status()).toBe(404);
+    expect(await read(post(bea.context,"workout-share-card",share))).toEqual({distance:2});
+    await read(post(bea.context,"edit",{...payload,version:complete.version,operation:randomUUID(),title:workout.title,visibility:"private"}));
+    expect((await event(route)).totalMiles).toBe(0);
+    expect(await read(post(bea.context,"workout-share-card",share))).toEqual({distance:2});
+
+    await page.goto(`/home/club/${club}`);
+    await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Compete",exact:true}).click();
+    await page.getByRole("button",{name:"Traditions",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"Coast relay test"})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"Trophy cabinet"})).toBeVisible();
+  }finally{
+    await db.end();
+    await Promise.all(clients.map(context=>context.dispose()));
+  }
+});

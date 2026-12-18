@@ -248,6 +248,8 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .standing-row summary{display:grid;grid-template-columns:35px minmax(0,1fr) auto;align-items:center;gap:10px}
 .standing-row summary strong{overflow-wrap:anywhere}
 .standing-rank{color:var(--forest);font-weight:700}
+.share-preview{padding:16px;margin-top:12px;background:var(--forest);color:var(--paper);border-radius:5px}
+.share-preview h3{color:inherit}
 @media(max-width:600px){.competition-split{grid-template-columns:minmax(0,1fr);gap:5px}.competition-card-head{gap:8px}}
 @media(max-width:1000px){.layout{grid-template-columns:188px minmax(0,1fr)}.sidebar{padding-left:12px;padding-right:12px}.week-grid th:first-child{width:65px}.week-grid th,.week-grid td{padding:4px}.home-columns{gap:13px}}
 @media(max-width:750px){

@@ -2,7 +2,7 @@
 
 A private athletic club for friends who train together.
 
-This branch adds the M2 competition preview to the M1 training loop. Schedule and log workouts, track progress, compare player cards, or take part in a 12-week club championship. See [REQUIREMENTS.md](REQUIREMENTS.md) for coverage and gaps. Standalone challenges, combines, coaching and connected training are not implemented here.
+This branch adds the M3 traditions preview to the M1 training loop and M2 competition. Schedule and log workouts, take part in club competition, or organize challenges, matchups and a weekend combine. See [REQUIREMENTS.md](REQUIREMENTS.md) for coverage and gaps.
 
 ## Run locally
 
@@ -44,6 +44,12 @@ In **Train → History**, download the CSV template to import historical strengt
 
 Live adherence includes only eligible planned sessions committed by the start of their club week. Extra workouts do not increase adherence. Club-visible results establish common-test baselines from the preceding 28 days, or from week one if a test has no history. The demo includes a prior archive rehearsal, not a precomputed championship award history.
 
+### Challenges, matchups and club history
+
+Open **Compete → Traditions**. Preview published rules before entering a challenge or RSVPing to a combine. The seeded **Foundry to the Coast** route counts each shared workout once and does not collect location. Making a workout private removes its route contribution without affecting personal history. The seeded round-robin previews weekly pairings; staff can publish a Monday-start rotation or a Saturday–Sunday combine. A judge records attempts, the entrant confirms or disputes them, and staff resolve disputes with a recorded reason. Only valid attempts count toward the division standings.
+
+Use the trophy cabinet to see traveling-belt custody and the share-card form to preview and download your own workout as SVG. Only checked fields are included. The web preview does not yet offer a photo vault, annual recap, native widgets, or dedicated scorecard print layout.
+
 ## Checks and data
 
 ```sh
@@ -55,7 +61,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts a production build on port 3100 by default and uses local demo data. Run it only against disposable fixtures: it writes test clubs and workouts. Set `IRON_SCREENSHOTS` to an absolute directory to capture walkthrough screenshots. Set `IRON_TEST_URL` to reuse an already running server. Tests that manipulate timestamps directly use `DATABASE_URL` or the Compose database default; the browser server and the test runner must point to the same database. To run the championship release gate on its own, run `npm run test:e2e -- --grep M2.1` after building.
+Playwright starts a production build on port 3100 by default and uses local demo data. Run it only against disposable fixtures: it writes test clubs and workouts. Set `IRON_SCREENSHOTS` to an absolute directory to capture walkthrough screenshots. Set `IRON_TEST_URL` to reuse an already running server. Tests that manipulate timestamps directly use `DATABASE_URL` or the Compose database default; the browser server and the test runner must point to the same database. After building, run `npm run test:e2e -- --grep M2.1` for championship or `npm run test:e2e -- tests/traditions.spec.ts` for the M3 gates.
 
 `npm run db:seed` adds fixtures only when `IRON_DEMO=1`. `IRON_CLOCK` can freeze the application and seed time in demo mode (ISO instant, set before migration/seed and restart the app after changing it). `npm run db:reset && npm run db:seed` is destructive and works only on a local database with `IRON_ALLOW_RESET=1`. Never use your real club database for reset, seed or these tests.
 

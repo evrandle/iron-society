@@ -1,6 +1,6 @@
 # Requirements checklist
 
-**Scope of this branch: M1 training and the M2 competition preview (sections 1–4, 8 and 9).** M3–M5 are open. “Partial” means not a release claim.
+**Scope of this branch: M1 training, M2 competition and M3 traditions previews.** M4–M5 are open. “Partial” means not a release claim.
 
 | Spec | Status | Main implementation / verification |
 |---|---|---|
@@ -18,7 +18,9 @@
 | §8 privacy settings | Partial | Per-item visibility for workouts/tests/goals, no-cache authenticated API, private notes/HR, scoped JSON export, sign-out, leave and account deletion with transfer-first enforcement and a de-identified history key. No CSV export or media download yet. |
 | §4 championship | Implemented for the preview | `db/006_competition.sql`, `lib/competition.ts`, `lib/server/competition.ts`, `components/competition.tsx`. Twelve-week seasons, versioned frozen rules, baseline week, enrollment/exhibition, committed-week adherence, session-level recovery exemptions, manual challenge scores, withdrawal, provisional standings, review and revisioned final snapshots with privacy checks. No dedicated dispute inbox or bulk recovery pause. |
 | §4 fair comparisons and player cards | Partial | Seven anchored attributes, 90-day shared/personal cards, provisional coverage, OVR, archetype, accessible radar data, history, next-point targets, season delta and trailing consistency/Workhorse. Recorded comeback baselines and Comeback Kid, club voting on alternate rules, pound-for-pound, Big Three, full record-holder history and advanced goal forecasts are open. |
-| §9 demo fixtures | Partial | Four members, outsider and empty club, 16 weeks each of training, editable templates, shared plan, group meetup, missed session, private results, tied benchmark, active season, recovery exemption and prior archive rehearsal. No seeded final-award archive or upcoming combine. |
+| §5 challenges, matchups and combine | Partial | `db/007_traditions.sql`, `lib/server/traditions.ts`, `components/traditions.tsx`. Immutable rules, benchmark and distance scoring, cooperative route, round-robin, W–L–D, scheduled combine with divisions and audited dispute decisions. Team aggregation, challenge disputes outside judged attempts, matchup streak/rematch/closest-rival views and heat-specific judging enforcement are open. |
+| §5 history and sharing | Partial | Trophy and belt history, personal on-this-day links and owner-approved SVG workout cards. Dedicated quick view, recap, photo vault and themed award generation are open. |
+| §9 demo fixtures | Partial | M1/M2 fixtures plus challenge examples, a cooperative route, weekly matchups, upcoming combine and traveling belt. Not all proposed challenge variants or historical awards are seeded. |
 
 ## Acceptance gates
 
@@ -31,4 +33,6 @@
 | M1.5 | A friend claps for a PR; a correction restores the previous club record. Switching to private removes the workout, observation, record and volume from that friend's authorized dashboard response, including inputs to the chart. |
 | M1.6 | Mile test and goal store 53.3%; Vitest verifies conversion, DST, missing baseline, zero reps and competition ties. |
 | M2.1 | `tests/competition.spec.ts` checks 3/4 plus 2 extras → 75%, exemption → 100%, week-one baseline fallback, provisional and private card coverage, frozen rules, 72-hour review and frozen/revised snapshots. `tests/domain.unit.ts` verifies the weighted 78.0 example and provisional normalization. |
-| M3.1–M5.2 | Open; outside this branch. |
+| M3.1 | `tests/traditions.spec.ts` verifies five rounds, one bye and four unique opponents each; a disputed combine result changes the standings after staff resolution and cannot be resolved twice. |
+| M3.2 | The same test verifies a personal milestone and once-only cooperative credit, belt custody history, and owner-only share-card fields even after the workout is made private. |
+| M4.1–M5.2 | Open; outside this branch. |

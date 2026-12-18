@@ -11,6 +11,7 @@ import { copyOccurrence, favoriteTemplate, groupInput, joinPlan, moveInput, move
 import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
 import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
 import { date,uuid } from "@/lib/training";
+import { addClubEvent,changeClubEvent,clubTraditions,eventInput,eventsAction,shareInput,shareWorkoutCard } from "@/lib/server/traditions";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
@@ -93,6 +94,7 @@ async function run(request:NextRequest) {
       if(action==="feed") return reply(await feed(c,query.get("cursor")));
       if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
       if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
+      if(action==="traditions") return reply(await clubTraditions(c));
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>
@@ -104,6 +106,9 @@ async function run(request:NextRequest) {
         case "invite": return reply(await createInvite(c,z.object({recipient:email.optional()}).parse(body).recipient));
         case "season": return reply(await saveSeason(c,seasonInput.parse(body)));
         case "season-action": return reply(await changeSeason(c,seasonActionInput.parse(body)));
+        case "club-event": return reply(await addClubEvent(c,eventInput.parse(body)));
+        case "club-event-action": return reply(await changeClubEvent(c,eventsAction.parse(body)));
+        case "workout-share-card": return reply(await shareWorkoutCard(c,uuid.parse(body.id),shareInput.parse(body)));
         case "revoke-invite": await revokeInvite(c,uuid.parse(body.id)); break;
         case "member": await manageMember(c,membershipInput.parse(body)); break;
         case "template": return reply(await saveTemplate(c,templateInput.parse(body),actor.units));
