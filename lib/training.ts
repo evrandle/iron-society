@@ -39,6 +39,9 @@ export function exerciseUnits(item:Exercise,from:string,to:string):Exercise {
   return {...item,load:item.load===undefined?undefined:Number(fromGrams(toGrams(item.load,from),to).toFixed(3)),
     distance:item.distance===undefined?undefined:Number(fromMillimeters(toMillimeters(item.distance,from),to).toFixed(6))};
 }
+export function formatTrainingLoad(load:number,mode:Draft["units"]) {
+  return mode==="metric"?`${Number(load.toFixed(1))} kg`:`${load} lb`;
+}
 export const defaultExercises: Exercise[] = [{ name:"Bench press", kind:"strength", sets:3,reps:5,load:225,rest:120 }];
 export const slug = (name: string) => name.toLowerCase().trim().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
 export const standards = {

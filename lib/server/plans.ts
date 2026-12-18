@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
-import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toMillimeters } from "../domain";
+import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
 import { date, exercises, exerciseUnits, sharing, slug, uuid, type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
@@ -52,18 +52,24 @@ export async function publishPlan(c:ClubContext,input:z.infer<typeof planInput>,
     return row;
   });
 }
-export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Record<string,number>,replaceFuture:boolean) {
+export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Record<string,number|null>,replaceFuture:boolean) {
   return transaction(async(client)=>{
     await client.query("select id from athletes where id=$1 for update",[c.athlete]);
     const {rows:[plan]}=await client.query(`select v.*,v.starts_on::text as start,coalesce(v.session_title,p.title) as title from plan_versions v join plans p on p.id=v.plan
       join memberships m on m.club=p.club and m.athlete=p.author and m.status='active'
       where v.id=$1 and v.club=$2`,[id,c.id]);
     if(!plan) throw new Problem(404,"Plan version not found.");
-    const {rows:[prior]}=await client.query(`select max(v.version) as version from enrollments e join plan_versions v on v.id=e.plan_version
-      where e.athlete=$1 and v.plan=$2`,[c.athlete,plan.plan]);
-    const upgrading=prior.version!==null&&prior.version<plan.version;
-    if(prior.version>plan.version||upgrading&&!replaceFuture) throw new Problem(409,"Review the changes and confirm replacing future occurrences.");
-    const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version) values($1,$2,$3) on conflict do nothing",[c.id,c.athlete,id]);
+    const {rows:[prior]}=await client.query<{version:number;load_overrides_g:Record<string,number>}>(`select v.version,e.load_overrides_g from enrollments e join plan_versions v on v.id=e.plan_version
+      where e.athlete=$1 and v.plan=$2 order by v.version desc limit 1`,[c.athlete,plan.plan]);
+    const upgrading=!!prior&&prior.version<plan.version;
+    if((prior&&prior.version>plan.version)||upgrading&&!replaceFuture) throw new Problem(409,"Review the changes and confirm replacing future occurrences.");
+    const lifts=(plan.exercises as Exercise[]).filter(row=>row.kind==="strength");
+    const personalLoads=Object.fromEntries(lifts.flatMap(({name})=>{
+      const key=slug(name);
+      const grams=Object.hasOwn(overrides,key)?overrides[key]===null?undefined:toGrams(overrides[key],mode):prior?.load_overrides_g[key];
+      return typeof grams==="number"?[[key,grams]]:[];
+    }));
+    const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version,load_overrides_g) values($1,$2,$3,$4) on conflict do nothing",[c.id,c.athlete,id,JSON.stringify(personalLoads)]);
     if(rowCount) {
       const dates=datesForPlan(plan.start,plan.weeks,plan.weekdays);
       const existing=upgrading?(await client.query(`select o.original_due::text,o.due::text from occurrences o join plan_versions v on v.id=o.plan_version
@@ -76,7 +82,7 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
       const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original)=>{
         const item=exerciseUnits(original,plan.input_units,mode);
         const key=slug(item.name);
-        if(item.kind==="strength"&&Object.hasOwn(overrides,key)) return {...item,load:overrides[key],source:"Manual override"};
+        if(item.kind==="strength"&&Object.hasOwn(personalLoads,key)) return {...item,load:Number(fromGrams(personalLoads[key],mode).toFixed(3)),source:"Manual override"};
         if(item.kind==="cardio" && item.paceFraction && item.distance) {
           const {rows:[reference]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2
             and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);

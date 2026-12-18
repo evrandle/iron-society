@@ -16,6 +16,18 @@ const cookie="iron_login";
 const email=z.email().max(254).transform(value=>value.toLowerCase());
 const inviteToken=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store","Referrer-Policy":"same-origin"}});
+const exerciseIntegerFields=new Map([["sets","Sets or repeats"],["reps","Minimum reps"],["repsMax","Maximum reps"],["rest","Rest seconds"]]);
+function validationMessage(issue:z.core.$ZodIssue) {
+  const [section,index,field]=issue.path;
+  const label=typeof field==="string"?exerciseIntegerFields.get(field):undefined;
+  if(section==="exercises"&&typeof index==="number"&&label){
+    const fieldName=`Exercise ${index+1}: ${label}`;
+    if(issue.code==="too_small") return `${fieldName} must be at least ${issue.minimum}.`;
+    if(issue.code==="too_big") return `${fieldName} must be at most ${issue.maximum}.`;
+    return `${fieldName} must be a whole number.`;
+  }
+  return [issue.path.join("."),issue.message].filter(Boolean).join(": ");
+}
 export async function GET(request:NextRequest) { return run(request); }
 export async function POST(request:NextRequest) { return run(request); }
 async function run(request:NextRequest) {
@@ -89,7 +101,7 @@ async function run(request:NextRequest) {
         case "template": return reply(await saveTemplate(c,templateInput.parse(body),actor.units));
         case "favorite": return reply(await favoriteTemplate(c,uuid.parse(body.id),z.boolean().parse(body.on)));
         case "publish": return reply(await publishPlan(c,planInput.parse(body),actor.units));
-        case "join-plan": return reply(await joinPlan(c,uuid.parse(body.id),actor.units,z.record(z.string().max(100),z.number().min(0).max(2000)).parse(body.overrides??{}),z.boolean().parse(body.replaceFuture??false)));
+        case "join-plan": return reply(await joinPlan(c,uuid.parse(body.id),actor.units,z.record(z.string().max(100),z.number().min(0).max(2000).nullable()).parse(body.overrides??{}),z.boolean().parse(body.replaceFuture??false)));
         case "vote-plan": await votePlan(c,uuid.parse(body.id),z.boolean().parse(body.support)); break;
         case "meetup": return reply(await planMeetup(c,groupInput.parse(body)));
         case "rsvp": await rsvp(c,uuid.parse(body.id),z.boolean().parse(body.attending)); break;
@@ -116,7 +128,7 @@ async function run(request:NextRequest) {
     throw new Problem(404,"Action not found.");
   } catch(error) {
     if(error instanceof Problem) return reply({error:error.message,details:error.details},error.status);
-    if(error instanceof z.ZodError) return reply({error:error.issues.map(issue=>[issue.path.join("."),issue.message].filter(Boolean).join(": ")).join("; ")},400);
+    if(error instanceof z.ZodError) return reply({error:error.issues.map(validationMessage).join("; ")},400);
     console.error("[iron] request failed",error instanceof Error?error.message:"unknown error");
     return reply({error:"We couldn't complete this request. Try again."},500);
   }

@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DateTime } from "luxon";
 import { navigate } from "@/lib/client";
 
@@ -12,6 +12,14 @@ export function Link({href,children,className,active}:{href:string;children:Reac
 }
 export function Header({kicker,title,description,action}:{kicker:string;title:string;description:string;action?:ReactNode}) {
   return <header className="pagehead"><div><div className="eyebrow">{kicker}</div><h1>{title}</h1><p>{description}</p></div>{action}</header>;
+}
+export function useRevealHeading(){
+  const heading=useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{
+    heading.current?.focus({preventScroll:true});
+    heading.current?.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  },[]);
+  return heading;
 }
 export function Empty({children}:{children:ReactNode}){return <div className="empty">{children}</div>;}
 export function State({title,children}:{title:string;children?:ReactNode}){return <section className="card state" role="status"><h2>{title}</h2>{children}</section>;}

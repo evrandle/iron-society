@@ -138,7 +138,10 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .plan-row{display:block}
 .plan-row summary{padding:0 3px}
 .plan-row p,.plan-exercise{font-size:.88rem}
+.plan-diff ul{padding-inline-start:1rem;margin:6px 0}
+.plan-diff li+li{margin-top:5px}
 .editor-panel,.edit-occurrence{border-color:#bda875}
+.editor-panel h2,.edit-occurrence h2{scroll-margin-top:24px}
 .calendar{margin-bottom:15px;overflow:hidden}
 .calendar-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px}
 .calendar-toolbar h2{margin:0}
@@ -155,6 +158,9 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .session-chip{display:flex;align-items:center;gap:4px;min-height:44px;width:100%;overflow-wrap:anywhere;text-align:left;font-size:.72rem;font-weight:700;border-radius:4px;border:1px solid #bdd0bf;background:#e6efe4;color:#163f33;padding:5px 6px;margin-bottom:4px}
 .session-chip.other{background:#f5efe1;color:#584e3e;border-color:#e6ddc9}
 .session-chip.done{background:#d2e7d5}
+.session-chip.skipped,.occurrence-status{background:#eee9df;color:#615a4e;border-color:#d5caba}
+.session-chip.skipped small{font-size:.68rem;color:inherit}
+.occurrence-status{display:inline-block;border:1px solid #d5caba;border-radius:4px;padding:3px 7px;font-size:.75rem;font-weight:700}
 .missed{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;font-size:.8rem}
 .members-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:13px}
 .member-card h2{font-size:1.22rem;margin-top:9px}
