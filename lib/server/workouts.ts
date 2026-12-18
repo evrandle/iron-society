@@ -87,10 +87,14 @@ export async function saveDraft(c:ClubContext,input:z.infer<typeof draftInput>) 
   });
 }
 async function rebuild(client:PoolClient,c:ClubContext,input:z.infer<typeof finishInput>,volume:ReturnType<typeof summarize>,when:Date) {
-  await client.query("delete from observations where workout=$1",[input.id]);
+  await client.query(`delete from observations o where o.workout=$1 and not exists (
+    select 1 from jsonb_to_recordset($2::jsonb) as n(metric text,protocol text,attempt text,value numeric(25,8))
+    where (o.metric,o.protocol,o.attempt,o.value,o.performed_at)=(n.metric,n.protocol,n.attempt,n.value,$3)
+  )`,[input.id,JSON.stringify(volume.observations),when]);
   for(const item of volume.observations) await client.query(
     `insert into observations(club,athlete,workout,metric,protocol,attempt,value,performed_at,visibility,source)
-     values($1,$2,$3,$4,$5,$6,$7,$8,$9,'workout')`,[c.id,c.athlete,input.id,item.metric,item.protocol,item.attempt,item.value,when,input.visibility]);
+     values($1,$2,$3,$4,$5,$6,$7,$8,$9,'workout')
+     on conflict(workout,metric,protocol,attempt) do update set visibility=excluded.visibility`,[c.id,c.athlete,input.id,item.metric,item.protocol,item.attempt,item.value,when,input.visibility]);
   if(input.visibility==="club") await client.query("insert into feed_events(workout,club,athlete) values($1,$2,$3) on conflict do nothing",[input.id,c.id,c.athlete]);
   else await client.query("delete from feed_events where workout=$1",[input.id]);
 }

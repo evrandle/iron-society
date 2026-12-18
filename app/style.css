@@ -235,6 +235,20 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .finish-controls .button{margin-right:5px}
 .offline-flag{position:fixed;right:10px;bottom:10px;background:#f4e9cf;padding:10px;font-size:.76rem;border:1px solid #dfc898;border-radius:4px;z-index:3}
 .offline-shell{padding:18px;max-width:1020px;margin:auto}
+.competition-tabs,.season-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.competition-card-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin-bottom:14px}
+.competition-card-head h2,.competition-card-head p{margin:3px 0}
+.ovr{text-align:center;background:var(--forest);color:var(--paper);padding:8px 12px;border-radius:5px}
+.ovr strong,.ovr span,.standing-row small{display:block}
+.ovr strong{font:500 2rem/1 var(--serif)}
+.ovr span,.standing-row small{font-size:.73rem}
+.competition-split{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);align-items:center;gap:18px}
+.rating-radar{display:block;width:min(100%,220px);margin:auto}
+.standing-row{border-top:1px solid var(--line);padding:0 8px}
+.standing-row summary{display:grid;grid-template-columns:35px minmax(0,1fr) auto;align-items:center;gap:10px}
+.standing-row summary strong{overflow-wrap:anywhere}
+.standing-rank{color:var(--forest);font-weight:700}
+@media(max-width:600px){.competition-split{grid-template-columns:minmax(0,1fr);gap:5px}.competition-card-head{gap:8px}}
 @media(max-width:1000px){.layout{grid-template-columns:188px minmax(0,1fr)}.sidebar{padding-left:12px;padding-right:12px}.week-grid th:first-child{width:65px}.week-grid th,.week-grid td{padding:4px}.home-columns{gap:13px}}
 @media(max-width:750px){
 .layout{display:block}.sidebar,.trail,.week-grid{display:none}

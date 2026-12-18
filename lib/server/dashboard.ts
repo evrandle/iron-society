@@ -66,8 +66,8 @@ export async function comment(c:ClubContext,workout:string,body:string) {
     join workouts w on w.id=f.workout where f.club=$1 and f.workout=$2 and w.visibility='club' and w.status='completed'`,[c.id,workout,c.athlete,body]);
   if(!rowCount) throw new Problem(404,"Workout is no longer shared.");
 }
-export const testInput=z.object({metric:metrics,value:z.number().positive().max(1000000),units,date,visibility:sharing,
-  mode:z.enum(["standard","tested","indoor"]).default("standard")});
+export const testInput=z.object({metric:metrics,value:z.number().min(-1000).max(1000000),units,date,visibility:sharing,
+  mode:z.enum(["standard","tested","indoor"]).default("standard")}).refine(input=>input.metric==="sit-and-reach"||input.value>0,{message:"Enter a positive result."});
 function canonical(metric:keyof typeof standards,value:number,mode:string) {
   return standards[metric].type==="load"?toGrams(value,mode):value;
 }
@@ -76,9 +76,9 @@ export async function recordTest(c:ClubContext,input:z.infer<typeof testInput>) 
   const current=DateTime.fromJSDate(now(),{zone:c.timezone});
   if(input.date>current.toISODate()!) throw new Problem(400,"Test date cannot be in the future.");
   const when=input.date===current.toISODate()?current:DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12});
-  const {rows:[row]}=await db.query(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source)
-    values($1,$2,$3,$4,'manual',$5,$6,$7,'manual') returning id,value,protocol`,
-    [c.id,c.athlete,input.metric,protocol,canonical(input.metric,input.value,input.units),when.toJSDate(),input.visibility]);
+  const {rows:[row]}=await db.query(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source,local_date,timezone)
+    values($1,$2,$3,$4,'manual',$5,$6,$7,'manual',$8,$9) returning id,value,protocol`,
+    [c.id,c.athlete,input.metric,protocol,canonical(input.metric,input.value,input.units),when.toJSDate(),input.visibility,input.date,c.timezone]);
   return row;
 }
 export const goalInput=z.object({id:uuid.optional(),version:z.number().int().positive().optional(),
@@ -128,7 +128,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       case when o.athlete=$2 then o.workout end workout ${visibleObs} order by o.performed_at desc limit 1200`,[c.id,c.athlete]),
     db.query(`select * from (select o.athlete,a.name,o.metric,o.protocol,o.value,o.performed_at,
       rank() over(partition by o.metric,o.protocol order by ${eligibleRank} desc) rank
-      ${visibleObs} and o.visibility='club') ranked where rank=1 order by metric,protocol,performed_at desc limit 100`,[c.id,c.athlete]),
+      ${visibleObs} and o.visibility='club') ranked where rank=1 order by metric,protocol,performed_at desc,athlete limit 100`,[c.id,c.athlete]),
     db.query(`select g.id,g.athlete,g.title,g.metric,g.protocol,g.baseline,g.target,g.baseline_on::text,g.horizon,g.deadline::text,g.visibility,g.version,g.archived,
        (select o.value from observations o where o.club=g.club and o.athlete=g.athlete and o.metric=g.metric and o.protocol=g.protocol
        and o.performed_at>=g.baseline_on::timestamp at time zone $3 and (g.athlete=$2 or o.visibility='club')

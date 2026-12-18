@@ -85,6 +85,9 @@ for(const viewport of [{width:360,height:800,slug:"mobile"},{width:1440,height:1
       const corrected=await state(alex);
       expect(corrected.activity.items.find(item=>item.id===id)?.performed_at).toBe(performedAt);
       expect(corrected.records).toEqual(original.records);
+      const tied=corrected.records.filter(record=>record.metric==="400m");
+      expect(tied.length).toBeGreaterThan(1);
+      expect(tied.map(record=>record.athlete)).toEqual(tied.map(record=>record.athlete).sort());
       await capture(alex,"alex-corrected-feed");
       await bea.getByRole("button",{name:"Edit workout"}).click();
       await bea.getByLabel("Workout visibility").selectOption("private");

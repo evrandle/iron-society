@@ -4,6 +4,28 @@ import { exerciseUnits,formatTrainingLoad,planLifts,previousPlanLoad,type Exerci
 import { summarize } from "../lib/workout-math";
 import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
+import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
+
+describe("M2.1 competition scoring",()=>{
+  it("uses the five frozen weights and normalizes when there are no due challenges",()=>{
+    const scores={improvement:80,adherence:90,goals:50,absolute:75,challenges:100};
+    expect(seasonScore(scores)).toEqual({score:78,provisional:false});
+    expect(seasonScore({...scores,challenges:null})).toEqual({score:68/0.9,provisional:true});
+    expect(seasonScore({...scores,challenges:null},true)).toEqual({score:68,provisional:false});
+  });
+  it("deduplicates committed occurrences and excludes future obligations",()=>{
+    const due="2026-01-05",completed={id:"session",completed:true,exempt:false,due};
+    expect(adherence([completed,completed,{...completed,id:"future",completed:false,due:"2026-01-06"}],due))
+      .toEqual({completed:1,eligible:1,percent:100});
+    expect(adherence([{...completed,exempt:true}],due).percent).toBeNull();
+  });
+  it("interpolates lower-is-better anchors and leaves missing attributes provisional",()=>{
+    expect(attribute(1740,2400,1080)).toBe(50);
+    expect(attribute(450,120,55)).toBe(0);
+    const card=playerCard([{id:"mile",metric:"5k",protocol:"measured-outdoor-v1",value:1740,at:"2026-01-05",visibility:"club"}]);
+    expect(card).toMatchObject({ovr:50,coverage:1,complete:false,archetype:"Engine"});
+  });
+});
 
 const row: SetRow={id:"fixture",exercise:"Bench press",kind:"strength",type:"work",done:true,load:225,reps:5,rest:120,distance:0,seconds:0};
 describe("training calculation contract",()=>{

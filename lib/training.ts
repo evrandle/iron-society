@@ -97,6 +97,7 @@ export const standards = {
   "400m": { name:"400 m", protocol:"measured-outdoor-v1", type:"time", direction:-1 },
   "2k-row": { name:"2K row", protocol:"ergometer-v1", type:"time", direction:-1 },
   "broad-jump": { name:"Broad jump", protocol:"standing-v1", type:"distance", direction:1 },
+  "sit-and-reach": { name:"Sit-and-reach", protocol:"toes-v1", type:"distance", direction:1 },
   "dead-hang": { name:"Dead hang", protocol:"strict-v1", type:"duration", direction:1 }
 } as const;
 export type Metric = keyof typeof standards;

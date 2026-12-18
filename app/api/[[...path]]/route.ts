@@ -5,6 +5,7 @@ import { demoAthletes, login, logout, sendCode, throttle, viewer } from "@/lib/s
 import { db, now, Problem } from "@/lib/server/db";
 import { importHistory } from "@/lib/server/imports";
 import { csvInput } from "@/lib/csv";
+import { changeSeason, competition, saveSeason, seasonActionInput, seasonInput } from "@/lib/server/competition";
 import { acceptInvite, clubFor, clubInput, clubsFor, createClub, createInvite, eraseAccount, leaveClub, manageMember, membershipInput, previewInvite, profileInput, revokeInvite, updateProfile } from "@/lib/server/membership";
 import { copyOccurrence, favoriteTemplate, groupInput, joinPlan, moveInput, moveOccurrence, planInput, planMeetup, publishPlan, rsvp, saveTemplate, skipOccurrence, templateInput, todayFor, votePlan } from "@/lib/server/plans";
 import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
@@ -91,6 +92,7 @@ async function run(request:NextRequest) {
       }
       if(action==="feed") return reply(await feed(c,query.get("cursor")));
       if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
+      if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>
@@ -100,6 +102,8 @@ async function run(request:NextRequest) {
     } else {
       switch(action) {
         case "invite": return reply(await createInvite(c,z.object({recipient:email.optional()}).parse(body).recipient));
+        case "season": return reply(await saveSeason(c,seasonInput.parse(body)));
+        case "season-action": return reply(await changeSeason(c,seasonActionInput.parse(body)));
         case "revoke-invite": await revokeInvite(c,uuid.parse(body.id)); break;
         case "member": await manageMember(c,membershipInput.parse(body)); break;
         case "template": return reply(await saveTemplate(c,templateInput.parse(body),actor.units));
