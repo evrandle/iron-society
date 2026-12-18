@@ -93,8 +93,13 @@ async function seedTeamChallenge(client){
     JSON.stringify({kind:"challenge",format:"team",teams,participants:[],measure:{mode:"distance",miles:50,milestones:[]}})]);
   console.log("Seeded the Foundry Team Relay.");
 }
+async function seedCoaching(client){
+  await client.query(`insert into coaching_preferences(club,athlete,tone)
+    select c.id,m.athlete,'sportswriter' from clubs c join memberships m on m.club=c.id and m.role='owner'
+    where c.name='Foundry Athletics' and m.status='active' on conflict do nothing`);
+}
 export async function seed(client){
-  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);await seedTraditions(client);await seedTeamChallenge(client);console.log("Demo fixtures already exist.");return;}
+  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);await seedTraditions(client);await seedTeamChallenge(client);await seedCoaching(client);console.log("Demo fixtures already exist.");return;}
   const q=(s,args)=>client.query(s,args);
   const first=async(s,args)=>(await q(s,args)).rows[0];
   const members=[];
@@ -154,4 +159,5 @@ export async function seed(client){
   await seedSeason(client);
   await seedTraditions(client);
   await seedTeamChallenge(client);
+  await seedCoaching(client);
 }

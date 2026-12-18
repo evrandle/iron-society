@@ -2,7 +2,7 @@
 
 A private athletic club for friends who train together.
 
-This branch adds the M3 traditions preview to the M1 training loop and M2 competition. Schedule and log workouts, take part in club competition, or organize challenges, matchups and a weekend combine. See [REQUIREMENTS.md](REQUIREMENTS.md) for coverage and gaps.
+Schedule and log workouts, enter club competition, organize traditions, or review your training in the Coaching desk. See [REQUIREMENTS.md](REQUIREMENTS.md) for coverage and gaps.
 
 ## Run locally
 
@@ -20,6 +20,14 @@ npm run dev
 Open **http://localhost:3000/home**. Demo mode is labeled in the UI. Choose **Alex Morgan** (owner) or **Bea Santos** (member) for Foundry Athletics. Open a second browser profile or incognito window to use both accounts at once. Cal is a commissioner, Eli belongs to the separate Summit Athletics club, and Frankie owns the empty demo club.
 
 Sign-in by email code also works locally in sandbox mode. Enter an email, then read the six-digit code from the server terminal's `[sandbox email]` line. No email actually leaves the machine. For a browser preview, restrict access to authorized reviewers; anyone with preview access can act as a fictional demo athlete.
+
+## Coaching desk
+
+Under **Coaching** (in **More** on mobile), choose a completed week. The personal analyst uses your own workouts, calendar, comparable outdoor mile results and goals. Club bulletins count only eligible shared data and link to source records; making a workout private or opting out refreshes the bulletin when it is next read without delivering a second copy. Staff can publish a completed week manually. Delivery means one in-app bulletin, not email or push.
+
+To automate in-app delivery, set a long random `IRON_COACH_JOB_TOKEN` and have your private scheduler send an authenticated `POST /api/coaching-job` with `Authorization: Bearer …` (for example, hourly to cover all club time zones). Missing weeks are caught up for up to four completed weeks after the first delivery. The database enforces one publication per club and week. Optional `IRON_COACH_AI_ENDPOINT`, `IRON_COACH_AI_KEY` and `IRON_COACH_AI_MODEL` enable an HTTPS chat-completion adapter that can select only a vetted headline. It sees only aggregate counts from members who explicitly opt in; names, notes, private results, source links and Ask requests never leave the app. No key, a timeout, or an invalid response uses a template.
+
+**Ask Iron Society** offers typed, date-filtered questions rather than an open chat: club bench change, personal Friday adherence, personal block comparisons and hypothetical benchmark standings. **Plan builder** makes a one-week editable draft with a hybrid or ski-prep option. It checks availability, strength recovery, session length and overlaps; it adds nothing to Calendar without explicit approval.
 
 ## Five-minute walkthrough
 

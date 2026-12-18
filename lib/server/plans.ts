@@ -72,10 +72,10 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
       const grams=override===undefined?previousPlanLoad(lift,lifts,prior):override===null?undefined:toGrams(override,mode);
       return typeof grams==="number"?[[key,grams]]:[];
     }));
-    const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version,load_overrides_g) values($1,$2,$3,$4) on conflict do nothing",[c.id,c.athlete,id,JSON.stringify(personalLoads)]);
+    const joinedAt=now();
+    const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version,load_overrides_g,created_at) values($1,$2,$3,$4,$5) on conflict do nothing",[c.id,c.athlete,id,JSON.stringify(personalLoads),joinedAt]);
     if(rowCount) {
       const dates=datesForPlan(plan.start,plan.weeks,plan.weekdays);
-      const joinedAt=now();
       const week=DateTime.fromJSDate(joinedAt,{zone:c.timezone}).startOf("week");
       const weekEnd=week.plus({weeks:1}).toISODate()!;
       const today=todayFor(c);

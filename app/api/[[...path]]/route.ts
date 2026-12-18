@@ -13,6 +13,9 @@ import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, 
 import { date,uuid } from "@/lib/training";
 import { addClubEvent,changeClubEvent,clubTraditions,eventInput,eventsAction,shareInput,shareWorkoutCard } from "@/lib/server/traditions";
 import { annualRecap,changePhoto,photoAction,photoInput,photoPixels,photoSize,progressPhotos,recapShare,recapShareCard,recapYear,uploadPhoto } from "@/lib/server/club-history";
+import { timingSafeEqual } from "node:crypto";
+import { askCoaching,askInput,coaching,coachingEvidence,coachingFeedback,coachingPrefs,evidenceInput,publishDigest,rateDigest,reportWeek,runDigestJobs,setCoachingPrefs } from "@/lib/server/coaching";
+import { approvalInput,approveCoachingPlan,builderInput,previewCoachingPlan } from "@/lib/server/coaching-plan";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
@@ -54,6 +57,13 @@ async function run(request:NextRequest) {
     const session=request.cookies.get(cookie)?.value;
     const query=request.nextUrl.searchParams;
     const post=request.method==="POST";
+    if(post&&action==="coaching-job"){
+      const secret=process.env.IRON_COACH_JOB_TOKEN;
+      const supplied=Buffer.from(request.headers.get("authorization")??"");
+      const expected=Buffer.from(`Bearer ${secret??""}`);
+      if(!secret||supplied.length!==expected.length||!timingSafeEqual(supplied,expected))throw new Problem(401,"Job authorization required.");
+      return reply(await runDigestJobs());
+    }
     if(post) {
       const origin=request.headers.get("origin");
       if(origin && new URL(origin).host!==(request.headers.get("host")??request.nextUrl.host)) throw new Problem(403,"Invalid request origin.");
@@ -110,6 +120,8 @@ async function run(request:NextRequest) {
       if(action==="feed") return reply(await feed(c,query.get("cursor")));
       if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
       if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
+      if(action==="coaching") return reply(await coaching(c,date.optional().parse(query.get("week")??undefined)));
+      if(action==="coaching-evidence") return reply(await coachingEvidence(c,evidenceInput.parse(Object.fromEntries(query))));
       if(action==="traditions") return reply(await clubTraditions(c));
       if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
       if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor")));
@@ -124,6 +136,19 @@ async function run(request:NextRequest) {
       }
     } else {
       switch(action) {
+        case "coaching-preferences": return reply(await setCoachingPrefs(c,coachingPrefs.parse(body)));
+        case "coaching-feedback": return reply(await rateDigest(c,coachingFeedback.parse(body)));
+        case "coaching-publish":
+          if(c.role==="member")throw new Problem(403,"Only staff can publish a club bulletin.");
+          await throttle(`coaching-publish:${c.id}`,12,3600000);
+          return reply(await publishDigest(c,reportWeek.parse(body).week));
+        case "coaching-ask":
+          await throttle(`coaching-ask:${c.athlete}`,40,3600000);
+          return reply(await askCoaching(c,askInput.parse(body)));
+        case "coaching-plan":
+          await throttle(`coaching-plan:${c.athlete}`,20,3600000);
+          return reply(await previewCoachingPlan(c,builderInput.parse(body),actor.units));
+        case "coaching-approve": return reply(await approveCoachingPlan(c,approvalInput.parse(body)));
         case "invite": return reply(await createInvite(c,z.object({recipient:email.optional()}).parse(body).recipient));
         case "season": return reply(await saveSeason(c,seasonInput.parse(body)));
         case "season-action": return reply(await changeSeason(c,seasonActionInput.parse(body)));
