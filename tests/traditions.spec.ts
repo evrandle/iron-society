@@ -110,7 +110,8 @@ test("M3.1 and M3.2: matchups, combine decisions, route credit, trophy history a
     const future=await read<{finished_at:string}>(post(owner,"finish",{id:futureWorkout,version:futureDraft.version,operation:randomUUID(),visibility:"private",
       draft:{...futureDraft.draft,rows:futureDraft.draft.rows.map(row=>({...row,done:true}))},finishedAt:"2099-01-01T00:00:00.000Z"}));
     expect(Date.parse(future.finished_at)).toBeLessThanOrEqual(Date.now());
-    expect(Date.parse(future.finished_at)).toBeGreaterThanOrEqual(Date.parse(futureDraft.started_at));
+    expect(futureDraft.started_at).not.toBeNull();
+    expect(Date.parse(future.finished_at)).toBeGreaterThanOrEqual(Date.parse(futureDraft.started_at!));
 
     const {id:threshold}=await read<{id:string}>(post(owner,"club-event",{name:"Exact bench threshold",starts:today,ends:today,
       rules:{kind:"challenge",format:"solo",participants:[bea.id],measure:{mode:"conditions",

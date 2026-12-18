@@ -14,6 +14,10 @@ export const planInput=z.object({
 });
 export const templateInput=z.object({ id:uuid.optional(), version:z.number().int().positive().optional(),
   name:z.string().trim().min(1).max(100), exercises, visibility:sharing });
+const design=z.object({name:templateInput.shape.name,exercises});
+export const placementInput=z.object({due:date,source:z.union([
+  z.object({template:uuid}),design,
+])});
 export const moveInput=z.object({id:uuid,due:date,version:z.number().int().positive(),future:z.boolean().default(false),allowOverlap:z.boolean().default(false)});
 const groupSource=z.object({kind:z.enum(["template","plan"]),id:uuid});
 export const groupInput=z.object({title:z.string().trim().min(1).max(100),due:date,workout:groupSource.nullish()});
@@ -35,6 +39,26 @@ export async function favoriteTemplate(c:ClubContext,id:string,on:boolean) {
   }
   await db.query("delete from favorites where club=$1 and athlete=$2 and template=$3",[c.id,c.athlete,id]);
   return {changed:true};
+}
+export async function deleteTemplate(c:ClubContext,id:string,version:number){
+  const {rowCount}=await db.query("delete from templates where club=$1 and athlete=$2 and id=$3 and version=$4",[c.id,c.athlete,id,version]);
+  if(!rowCount)throw new Problem(409,"The template is no longer editable. Refresh and try again.");
+}
+export async function placeWorkout(c:ClubContext,input:z.infer<typeof placementInput>,mode:string){
+  if(input.due<todayFor(c))throw new Problem(400,"Select today or a future date.");
+  return transaction(async client=>{
+    const rows=await resolveDesign(client,c,input.source,mode);
+    const {rows:[placed]}=await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,flexible)
+      values($1,$2,$3,$4,$4,$5,$6,true) returning id`,
+    [c.id,c.athlete,rows.name,input.due,JSON.stringify({units:mode,exercises:rows.exercises}),now()]);
+    return placed;
+  });
+}
+export const workoutDesignInput=placementInput.shape.source;
+export async function resolveDesign(client:PoolClient,c:ClubContext,input:z.infer<typeof workoutDesignInput>,mode:string){
+  const source="template" in input?await groupPrescription(client,c,{kind:"template",id:input.template}):{...input,units:mode};
+  if(!source)throw new Problem(404,"Workout template not found.");
+  return {name:source.name,exercises:await scaleExercises(client,c,source.exercises,source.units,mode,{})};
 }
 export async function publishPlan(c:ClubContext,input:z.infer<typeof planInput>,mode:string) {
   return transaction(async(client)=>{
@@ -149,13 +173,14 @@ export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInpu
   return transaction(async(client)=>{
     await client.query("select id from athletes where id=$1 for update",[c.athlete]);
     const {rows:[row]}=await client.query(`select o.*,o.due::text as date from occurrences o
-      where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status<>'superseded' and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded') for update`,[input.id,c.id,c.athlete]);
+      where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status<>'superseded' and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null) for update`,[input.id,c.id,c.athlete]);
     if(!row) throw new Problem(404,"Editable session not found.");
     if(row.version!==input.version) throw new Problem(409,"The schedule changed.");
+    if(row.flexible&&input.due<todayFor(c))throw new Problem(400,"Select today or a future date.");
     const entries = input.future && row.plan_version ? (await client.query(
       `select o.id,o.due::text as date from occurrences o where o.club=$1 and o.athlete=$2 and o.plan_version=$3 and
        (o.id=$4 or (o.original_due>$5 and not o.overridden and o.status='scheduled')) and
-       not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
+       not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null)`,
       [c.id,c.athlete,row.plan_version,row.id,row.original_due])).rows : [row];
     const shift=DateTime.fromISO(input.due,{zone:"UTC"}).diff(DateTime.fromISO(row.date,{zone:"UTC"}),"days").days;
     const mapped=entries.map(entry=>({id:entry.id,date:DateTime.fromISO(entry.date,{zone:"UTC"}).plus({days:shift}).toISODate()}));
@@ -164,14 +189,38 @@ export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInpu
         and status='scheduled' and not(id=any($4::uuid[])) limit 1`,[c.id,c.athlete,mapped.map(entry=>entry.date),mapped.map(entry=>entry.id)]);
       if(rowCount) throw new Problem(409,"An existing workout overlaps one of the new dates.",{overlap:true});
     }
-    for(const target of mapped) await client.query("update occurrences set due=$2,version=version+1,overridden=true,status='scheduled' where id=$1",[target.id,target.date]);
+    for(const target of mapped) await client.query(`update occurrences set due=$2,version=version+1,overridden=true,status='scheduled',
+      original_due=case when flexible and ($3 < (date_trunc('week',original_due)::timestamp at time zone $4)
+        or committed_at > (date_trunc('week',original_due)::timestamp at time zone $4))
+        then $2 else original_due end,
+      committed_at=case when flexible and ($3 < (date_trunc('week',original_due)::timestamp at time zone $4)
+        or committed_at > (date_trunc('week',original_due)::timestamp at time zone $4))
+        and date_trunc('week',original_due)<>date_trunc('week',$2::date) then $3 else committed_at end
+      where id=$1`,[target.id,target.date,now(),c.timezone]);
     return {count:mapped.length};
   });
 }
+async function detachUnstarted(client:PoolClient,occurrence:string){
+  await client.query("update workouts set occurrence=null where occurrence=$1 and status='active' and started_at is null",[occurrence]);
+}
+export async function removePlacement(c:ClubContext,id:string,version:number){
+  return transaction(async client=>{
+    await client.query("select id from athletes where id=$1 for update",[c.athlete]);
+    const {rowCount}=await client.query(`update occurrences o set status='superseded',superseded_at=$5,version=version+1
+      where id=$1 and club=$2 and athlete=$3 and version=$4 and flexible and status='scheduled'
+      and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null)`,[id,c.id,c.athlete,version,now()]);
+    if(!rowCount)throw new Problem(409,"Only an unstarted workout can be removed. Refresh the calendar and try again.");
+    await detachUnstarted(client,id);
+  });
+}
 export async function skipOccurrence(c:ClubContext,id:string) {
-  const {rowCount}=await db.query(`update occurrences o set status='skipped',version=version+1 where id=$1 and club=$2 and athlete=$3 and status='scheduled'
-    and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,[id,c.id,c.athlete]);
-  if(!rowCount) throw new Problem(404,"Editable session not found.");
+  return transaction(async client=>{
+    await client.query("select id from athletes where id=$1 for update",[c.athlete]);
+    const {rowCount}=await client.query(`update occurrences o set status='skipped',version=version+1 where id=$1 and club=$2 and athlete=$3 and status='scheduled'
+      and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null)`,[id,c.id,c.athlete]);
+    if(!rowCount) throw new Problem(404,"Editable session not found.");
+    await detachUnstarted(client,id);
+  });
 }
 export async function copyOccurrence(c:ClubContext,id:string,due:string,allowOverlap:boolean) {
   if(due<todayFor(c))throw new Problem(400,"Select today or a future date.");
@@ -180,8 +229,8 @@ export async function copyOccurrence(c:ClubContext,id:string,due:string,allowOve
     const {rows:[source]}=await client.query("select title,prescription from occurrences where id=$1 and club=$2 and athlete=$3 and status<>'superseded'",[id,c.id,c.athlete]);
     if(!source)throw new Problem(404,"Session not found.");
     if(!allowOverlap&&(await client.query("select 1 from occurrences where club=$1 and athlete=$2 and due=$3 and status='scheduled' limit 1",[c.id,c.athlete,due])).rowCount) throw new Problem(409,"A workout is already scheduled on that date.");
-    const {rows:[saved]}=await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at)
-      values($1,$2,$3,$4,$4,$5,$6) returning id`,[c.id,c.athlete,source.title,due,JSON.stringify(source.prescription),now()]);
+    const {rows:[saved]}=await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,flexible)
+      values($1,$2,$3,$4,$4,$5,$6,true) returning id`,[c.id,c.athlete,source.title,due,JSON.stringify(source.prescription),now()]);
     return saved;
   });
 }
@@ -224,12 +273,13 @@ async function lockedMeetup(client:PoolClient,c:ClubContext,id:string){
 }
 async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezone">,group:GroupSession,athlete:string,mode:string,attending:boolean,replace:boolean){
   const {rows:[existing]}=await client.query<{id:string;status:string;started:boolean}>(`select o.id,o.status,
-    exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded') started
+    exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null) started
     from occurrences o where o.group_workout=$1 and o.athlete=$2`,[group.id,athlete]);
   if(existing?.started)return;
   if(!attending||!group.workout){
     if(existing&&existing.status!=="superseded")await client.query(`update occurrences set status='superseded',superseded_at=$2,version=version+1 where id=$1`,
       [existing.id,now()]);
+    if(existing)await detachUnstarted(client,existing.id);
     return;
   }
   if(existing&&existing.status!=="superseded"&&!replace)return;
@@ -238,6 +288,7 @@ async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezo
     "select load_overrides_g from enrollments where club=$1 and athlete=$2 and plan_version=$3",[c.id,athlete,source.id])).rows[0]?.load_overrides_g:{};
   const prescription=JSON.stringify({units:mode,exercises:await scaleExercises(client,{id:c.id,athlete},source.exercises,source.units,mode,overrides??{})});
   if(existing){
+    await detachUnstarted(client,existing.id);
     await client.query(`update occurrences set prescription=$2,version=version+1,
       committed_at=case when status='superseded' and superseded_at <= (date_trunc('week',original_due)::timestamp at time zone $3)
         then $4 else committed_at end,

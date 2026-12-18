@@ -234,6 +234,31 @@ test("Thursday plan upgrades move a frozen session to Friday but keep unreplaced
     expect((await schedule()).occurrences.filter(o=>o.mine&&o.title==="Late group RSVP").map(o=>o.id)).toEqual([groupSession.id]);
     expect((await read<CompetitionView>(owner.get(`/api/competition?club=${club}&season=${season}`))).board[0].attendance)
       .toEqual({completed:1,eligible:2,percent:50});
+
+    const place=async(name:string,due:string)=>read<{id:string}>(post(member,"place-workout",{due,
+      source:{name,exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}]}}));
+    const late=await place("Added after Monday",thursday);
+    const locked=await place("Placed before Monday",thursday);
+    await db.query("update occurrences set committed_at='2026-12-13T20:00:00Z' where id=$1",[locked.id]);
+    const attendance=async()=>(await read<CompetitionView>(owner.get(`/api/competition?club=${club}&season=${season}`))).board[0].attendance;
+    expect(await attendance()).toEqual({completed:1,eligible:3,percent:100/3});
+    const nextMonday="2026-12-21";
+    const movedIntoWeek=await place("Moved in after Monday",nextMonday);
+    const oldCommitment="2026-12-13T20:00:00.000Z";
+    await db.query("update occurrences set committed_at=$2 where id=$1",[movedIntoWeek.id,oldCommitment]);
+    const committedAt=async()=>(await db.query<{committed_at:Date}>("select committed_at from occurrences where id=$1",[movedIntoWeek.id])).rows[0].committed_at.toISOString();
+    await read(post(member,"move",{id:movedIntoWeek.id,due:"2026-12-22",version:1}));
+    expect(await committedAt()).toBe(oldCommitment);
+    await read(post(member,"move",{id:movedIntoWeek.id,due:thursday,version:2,allowOverlap:true}));
+    expect(await committedAt()).toBe("2026-12-17T20:00:00.000Z");
+    expect(await attendance()).toEqual({completed:1,eligible:3,percent:100/3});
+    await read(post(member,"move",{id:late.id,due:nextMonday,version:1}));
+    await read(post(member,"move",{id:locked.id,due:nextMonday,version:1,allowOverlap:true}));
+    const next=await read<Dashboard>(member.get(`/api/dashboard?club=${club}&start=${nextMonday}&end=${nextMonday}`));
+    expect(next.occurrences.find(o=>o.id===late.id)).toMatchObject({original_due:nextMonday,due:nextMonday});
+    expect(next.occurrences.find(o=>o.id===locked.id)).toMatchObject({original_due:thursday,due:nextMonday});
+    await read(post(member,"remove-placement",{id:locked.id,version:2}));
+    expect(await attendance()).toEqual({completed:1,eligible:3,percent:100/3});
   }finally{
     server.kill();
     await Promise.all([...contexts.map(context=>context.dispose()),db.end()]);

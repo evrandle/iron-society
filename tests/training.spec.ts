@@ -243,8 +243,14 @@ test("group workout RSVPs keep one scaled personal session and the feed groups o
   await card.getByRole("combobox",{name:"Attached workout",exact:true}).selectOption(`plan:${plan.id}`);
   await card.getByRole("button",{name:"Save attached workout"}).click();
   await expect(card.getByText("Group workout: Crew 4×5")).toBeVisible();
+  const opened=await ok<{id:string}>(mutation(member,"start",club,{occurrence:before.id,title,units:"imperial",operation:randomUUID(),deferStart:true}));
+  expect((await workout(member,club,opened.id)).started_at).toBeNull();
+  const beforeChange=await workout(member,club,opened.id);
+  await ok(mutation(owner,"meetup-workout",club,{id,workout:{kind:"plan",id:plan.id}}));
+  expect(await workout(member,club,opened.id)).toMatchObject({occurrence:null,version:beforeChange.version,draft:beforeChange.draft});
   await respond(member,false);
   expect(await scheduled(member)).toHaveLength(0);
+  await ok(mutation(member,"discard",club,{id:opened.id}));
   await Promise.all([respond(member,true),respond(member,true)]);
   const [alexSession,beaSession]=await Promise.all([scheduled(owner),scheduled(member)]);
   expect(alexSession).toHaveLength(1);
@@ -307,12 +313,17 @@ test("group sessions stop showing unstartable calendar slots when the host leave
       const logged=await workout(owner,club,id);
       await ok(mutation(owner,"finish",club,{id,version:logged.version,visibility:"club",operation:randomUUID(),
         draft:{...logged.draft,rows:logged.draft.rows.map(row=>({...row,done:true}))}}));
+      const {id:opened}=await ok<{id:string}>(mutation(owner,"start",club,{occurrence:unstarted.id,title,units:"imperial",operation:randomUUID(),deferStart:true}));
+      const openedWorkout=await workout(owner,club,opened);
       if(operation==="leave")await ok(mutation(host,"leave",club,{}));
       else await ok(mutation(owner,"member",club,{operation,athlete:account.actor!.id}));
       const after=await state(owner,club);
       expect(after.meetups).toHaveLength(0);
-      expect((await start(unstarted.id)).status()).toBe(404);
       expect(after.occurrences.filter(o=>o.mine)).toEqual([expect.objectContaining({id:completed.id,completed:id})]);
+      await ok(mutation(owner,"finish",club,{id:opened,version:openedWorkout.version,visibility:"club",operation:randomUUID(),
+        startedAt:new Date().toISOString(),draft:{...openedWorkout.draft,rows:openedWorkout.draft.rows.map(row=>({...row,done:true}))}}));
+      expect(await workout(owner,club,opened)).toMatchObject({occurrence:null,status:"completed"});
+      expect((await start(unstarted.id)).status()).toBe(404);
     }
   }finally{
     await Promise.all([owner.dispose(),host.dispose()]);
@@ -395,10 +406,19 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await page.getByRole("button",{name:"Start quick workout"}).click();
   await expect(page.getByText("Offline logging ready")).toBeVisible();
   const context=page.context();
-  await context.setOffline(true);
   await page.getByRole("button",{name:"Add lift"}).click();
+  const draftSaved=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/draft"&&response.ok());
   await page.getByLabel("Load (lb)").fill("225");
+  await draftSaved;
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Load (lb)")).toHaveValue("225");
+  await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Offline logging ready")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole("button",{name:"Start",exact:true}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+  await page.getByRole("button",{name:"Details for set 1",exact:true}).click();
   await page.getByRole("button",{name:"Duplicate set"}).click();
   await page.getByRole("button",{name:"Complete set 2",exact:true}).click();
   await expect(page.getByRole("button",{name:"Uncheck set 2",exact:true})).toBeVisible();
@@ -417,6 +437,7 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   const club=url.searchParams.get("club")!;
   const operation=request.postDataJSON();
   const performedNow=await workout(page.request,club,operation.id);
+  expect(performedNow.started_at).toBe(operation.startedAt);
   expect(performedNow.performed_at).toBe(performedNow.started_at);
   const first=await ok(page.request.post(url.href,{data:operation}));
   expect(await ok(page.request.post(url.href,{data:operation}))).toEqual(first);
@@ -427,6 +448,53 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   expect(stored.observations.filter(item=>item.workout===operation.id)).toHaveLength(1);
   expect(stored.activity.items.filter(item=>item.id===operation.id)).toHaveLength(1);
   await fresh.close();
+});
+
+for(const choice of ["Keep my draft","Use server version"] as const)
+test(`${choice} ${choice==="Keep my draft"?"preserves":"discards"} the offline Start and Finish times after a version conflict`,async({page})=>{
+  await auth(page.request,eli);
+  const club=await newClub(page.request);
+  const draft=await ok<{id:string}>(mutation(page.request,"start",club,{title:"Offline timing conflict",units:"imperial",
+    operation:randomUUID(),deferStart:true,exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
+  try {
+    await page.goto(`/train/session/${draft.id}`);
+    await expect(page.getByText("Offline logging ready")).toBeVisible();
+    await page.context().setOffline(true);
+    const startedAt=new Date(Date.now()-120_000);
+    const finishedAt=new Date(+startedAt+60_000);
+    await page.clock.setFixedTime(startedAt);
+    await page.getByRole("button",{name:"Start",exact:true}).click();
+    await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+    await page.clock.setFixedTime(finishedAt);
+    await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+    await page.getByRole("button",{name:"Confirm Finish"}).click();
+    await expect(page.getByRole("heading",{name:"Finish queued"})).toBeVisible();
+    const server=await workout(page.request,club,draft.id);
+    await ok(mutation(page.request,"draft",club,{id:draft.id,version:server.version,draft:{...server.draft,note:"Another device"}}));
+    await page.context().setOffline(false);
+    await expect(page.getByRole("heading",{name:"Draft conflict"})).toBeVisible();
+    await page.getByRole("button",{name:choice}).click();
+    if(choice==="Keep my draft"){
+      await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+      const saved=await workout(page.request,club,draft.id);
+      expect(saved.started_at).toBe(startedAt.toISOString());
+      expect(saved.finished_at).toBe(finishedAt.toISOString());
+      expect(saved.draft.rows[0].done).toBe(true);
+    }else{
+      await expect(page.getByRole("button",{name:"Start",exact:true})).toBeEnabled();
+      await expect(page.getByRole("heading",{name:"Finish queued"})).toHaveCount(0);
+      await expect(page.getByLabel("Private notes")).toHaveValue("Another device");
+      await page.getByLabel("Private notes").fill("New edit after discarding");
+      await expect.poll(async()=>(await workout(page.request,club,draft.id)).draft.note).toBe("New edit after discarding");
+      const saved=await workout(page.request,club,draft.id);
+      expect(saved.started_at).toBeNull();
+      expect(saved.finished_at).toBeNull();
+      expect(saved.draft.rows[0].done).toBe(false);
+    }
+  } finally {
+    await page.context().setOffline(false);
+    if((await workout(page.request,club,draft.id)).status==="active")await ok(mutation(page.request,"discard",club,{id:draft.id}));
+  }
 });
 
 test("unsynced Finish survives cancelled sign-out and can correct a conflicting completion",async({page,browser,baseURL})=>{
@@ -548,6 +616,7 @@ test("live workout logging: blank inputs, paused rest timer, offline reconnect, 
   await expect(page.locator(".workout-footer")).not.toContainText("NaN");
   await page.getByLabel("Load (lb)").fill("205");
   await page.getByLabel("Reps",{exact:true}).fill("5.5");
+  await page.getByRole("button",{name:"Start",exact:true}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
   await page.getByRole("button",{name:"Finish workout",exact:true}).click();
   await page.getByRole("button",{name:"Confirm Finish"}).click();

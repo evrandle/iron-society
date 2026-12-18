@@ -99,25 +99,27 @@ async function seedCoaching(client){
     where c.name='Foundry Athletics' and m.status='active' on conflict do nothing`);
 }
 async function seedGroupWorkout(client){
-  const {rows:[plan]}=await client.query(`select p.club,p.author,p.title,c.timezone,v.id,v.exercises,v.input_units
-    from plans p join clubs c on c.id=p.club join plan_versions v on v.plan=p.id and v.version=1
-    where c.name='Foundry Athletics' and p.title='Foundry Strength Block'`);
-  if(!plan)return;
-  const today=DateTime.fromISO(process.env.IRON_CLOCK||new Date().toISOString(),{zone:plan.timezone});
+  const {rows:[club]}=await client.query(`select c.id,c.timezone,m.athlete owner from clubs c join memberships m on m.club=c.id
+    where c.name='Foundry Athletics' and m.role='owner' and m.status='active'`);
+  if(!club)return;
+  const today=DateTime.fromISO(process.env.IRON_CLOCK||new Date().toISOString(),{zone:club.timezone});
   const due=today.plus({days:1}).toISODate();
   const title="Foundry Group Strength";
-  if((await client.query("select 1 from group_workouts where club=$1 and title=$2 and due>=$3",[plan.club,title,today.toISODate()])).rowCount)return;
+  if((await client.query("select 1 from group_workouts where club=$1 and title=$2 and due>=$3",[club.id,title,today.toISODate()])).rowCount)return;
+  const {rows:[existing]}=await client.query("select id from templates where club=$1 and athlete=$2 and name=$3 order by created_at limit 1",[club.id,club.owner,title]);
+  const template=existing??(await client.query("insert into templates(club,athlete,name,exercises,visibility) values($1,$2,$3,$4,'club') returning id",
+    [club.id,club.owner,title,JSON.stringify(planRows)])).rows[0];
   const {rows:[group]}=await client.query("insert into group_workouts(club,host,title,due,workout) values($1,$2,$3,$4,$5) returning id",
-    [plan.club,plan.author,title,due,{kind:"plan",id:plan.id,name:plan.title,exercises:plan.exercises,units:plan.input_units}]);
+    [club.id,club.owner,title,due,{kind:"template",id:template.id,name:title,exercises:planRows,units:"imperial"}]);
   const {rows:attendees}=await client.query(`select a.id,a.email,a.units from athletes a join memberships m on m.athlete=a.id
-    where m.club=$1 and m.status='active' and a.email in ('alex@iron.example','bea@iron.example')`,[plan.club]);
+    where m.club=$1 and m.status='active' and a.email in ('alex@iron.example','bea@iron.example')`,[club.id]);
   for(const a of attendees){
     const metric=a.units==="metric",step=metric?2.5:5,max=a.email==="alex@iron.example"?275:225,conversion=metric?0.45359237:1;
-    const exercises=plan.exercises.map(row=>({...row,load:row.fraction?Math.round(max*conversion*row.fraction/step)*step:
+    const exercises=planRows.map(row=>({...row,load:row.fraction?Math.round(max*conversion*row.fraction/step)*step:
       row.load===undefined?undefined:row.load*conversion,...(row.fraction?{source:"Demo estimated max"}:{})}));
-    await client.query("insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,true)",[group.id,plan.club,a.id]);
+    await client.query("insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,true)",[group.id,club.id,a.id]);
     await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,group_workout)
-      values($1,$2,$3,$4,$4,$5,$6,$7)`,[plan.club,a.id,title,due,{units:a.units,exercises},today.toJSDate(),group.id]);
+      values($1,$2,$3,$4,$4,$5,$6,$7)`,[club.id,a.id,title,due,{units:a.units,exercises},today.toJSDate(),group.id]);
   }
   console.log("Seeded Foundry Group Strength with Alex and Bea.");
 }
@@ -145,12 +147,12 @@ export async function seed(client){
   for(let i=0;i<4;i++){
     const u=members[i], load=[205,170,235,155][i], max=[275,225,315,225][i];
     await q("insert into enrollments(club,athlete,plan_version) values($1,$2,$3)",[c,u,version]);
-    const occurrence=async(date,title,exercises,status="scheduled")=> first(`insert into occurrences(club,athlete,plan_version,title,due,original_due,prescription,status)
-      values($1,$2,$3,$4,$5,$5,$6,$7) returning id`,[c,u,version,title,date.toISODate(),JSON.stringify({units:"imperial",exercises}),status]);
+    const occurrence=async(date,title,exercises,status="scheduled",flexible=false)=> first(`insert into occurrences(club,athlete,plan_version,title,due,original_due,prescription,status,flexible)
+      values($1,$2,$3,$4,$5,$5,$6,$7,$8) returning id`,[c,u,flexible?null:version,title,date.toISODate(),JSON.stringify({units:"imperial",exercises}),status,flexible]);
     for(const [offset,title,exercises] of [
       [i===0?0:i-1,"Upper Body Strength",[{...bench,load,source:"Estimated max · 3 days old"},...planRows.slice(1)]],
       [i+2,"Easy Aerobic Run",templates[3][1]],[i+4,"Lower Body Strength",templates[1][1]]
-    ])await occurrence(t.plus({days:offset}),title,exercises);
+    ])await occurrence(t.plus({days:offset}),title,exercises,"scheduled",true);
     if(i===0)await occurrence(t.minus({days:5}),"Recovery Run",templates[3][1]);
     for(let week=0;week<16;week++){
       const stamp=t.minus({days:week===0?1:week*7+i}).startOf("hour");

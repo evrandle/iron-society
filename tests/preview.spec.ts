@@ -17,9 +17,10 @@ for(const viewport of [{width:1440,height:1000,slug:"desktop",athlete:"Alex Morg
     await expect(reaction.locator("svg")).toBeVisible();
     await expect(reaction).toHaveText(/^\d+$/);
     await capture("home");
-    await page.getByRole("button",{name:"Start workout",exact:true}).click();
+    await page.getByRole("button",{name:"Start scheduled workout",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Upper Body Strength"})).toBeVisible();
     await expect(page.getByLabel("Load (lb)").first()).toHaveValue(viewport.slug==="desktop"?"205":"170");
+    await page.getByRole("button",{name:"Start",exact:true}).click();
     await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
     await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toBeVisible();
     await capture("active-workout");
