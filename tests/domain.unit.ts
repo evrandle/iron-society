@@ -25,6 +25,13 @@ describe("training calculation contract",()=>{
     const result=summarize({units:"imperial",rows:[{...row,exercise:"Strict overhead press"},{...row,exercise:"Strict pull-ups",load:0}],restEnd:null,pausedAt:null,pausedMs:0,note:""});
     expect(result.observations.map(o=>[o.metric,o.protocol])).toEqual([["overhead-press","estimated-v1"],["strict-pull-up","strict-v1"]]);
   });
+  it("counts added weight in volume without creating a rep benchmark",()=>{
+    const result=summarize({units:"imperial",rows:[{...row,exercise:"Strict pull-ups",load:25,reps:5},
+      {...row,exercise:"Consecutive push-ups",load:10,reps:1,type:"tested"},{...row,exercise:"Strict pull-up",load:0,reps:8}],
+      restEnd:null,pausedAt:null,pausedMs:0,note:""});
+    expect(fromGrams(result.volume,"imperial")).toBeCloseTo(135);
+    expect(result.observations).toEqual([{metric:"strict-pull-up",protocol:"strict-v1",attempt:"best",value:8}]);
+  });
   it("round trips imperial through metric without early rounding",()=>{
     expect(fromGrams(toGrams(fromGrams(toGrams(225,"imperial"),"metric"),"metric"),"imperial")).toBeCloseTo(225,9);
     expect(fromMillimeters(toMillimeters(fromMillimeters(toMillimeters(1,"imperial"),"metric"),"metric"),"imperial")).toBe(1);
