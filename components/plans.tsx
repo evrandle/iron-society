@@ -1,0 +1,132 @@
+"use client";
+import { useState } from "react";
+import { api } from "@/lib/client";
+import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,planEntryId,planLifts,previousPlanLoad,type Exercise } from "@/lib/training";
+import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
+import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
+import CsvImport from "./csv-import";
+
+type Props={data:Dashboard;club:string;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
+const weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const newExercise=(kind:Exercise["kind"]):Exercise=>({name:"",kind,sets:kind==="cardio"?1:3,reps:5,rest:120});
+export function Train({data,club,profile,action,start}:Props){
+  const [tab,setTab]=useState("planned"),[form,setForm]=useState<{template?:Template;plan?:Plan;seed?:Exercise[];kind:"template"|"plan"}|null>(null);
+  const [error,setError]=useState("");
+  const [importVersion,setImportVersion]=useState(0);
+  const planned=data.occurrences.filter(item=>item.mine&&item.status==="scheduled"&&!item.completed).slice(0,8);
+  const select=(next:string)=>{setTab(next);setForm(null);setError("");};
+  return <><Header kicker="THE TRAINING FLOOR" title="Train" description="Follow the plan, repeat a favorite, or start with a blank slate." action={<Link href="/calendar" className="button"><Icon name="calendar"/>Calendar</Link>}/>
+    <div className="tabs">{[["planned","Planned"],["quick","Quick log"],["templates","Templates"],["history","History"]].map(([v,label])=><button key={v} aria-pressed={tab===v} onClick={()=>select(v)}>{label}</button>)}</div>
+    {tab==="planned"&&<><section className="card card-pad"><div className="section-line"><h2>My upcoming training</h2><button className="button button-primary" onClick={()=>setForm({kind:"plan"})}><Icon name="plus"/>Publish a plan</button></div>
+    {planned.length?planned.map(item=><div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{dayLabel(item.due)}{item.due<data.today?" · Missed":""}</small></div><button className="button" onClick={()=>void start(item.title,item.id).catch(e=>setError(e.message))}>Start</button></div>):<Empty>No planned sessions. Join or publish a plan below.</Empty>}</section>
+    <section className="card card-pad"><h2>Club plans</h2>{data.plans.length?data.plans.map(plan=>{
+      const latest=Math.max(...data.plans.filter(row=>row.plan===plan.plan).map(row=>row.version));
+      const prior=data.plans.filter(row=>row.plan===plan.plan&&row.version<plan.version&&row.joined).sort((a,b)=>b.version-a.version)[0];
+      const lifts=planLifts(plan.exercises);
+      const loads=lifts.map(lift=>{
+        const {index,name}=lift;
+        const grams=previousPlanLoad(lift,lifts,prior);
+        return {index,name,initial:typeof grams==="number"?String(personalLoadInUnits(grams,profile.units)):""};
+      });
+      return <details className="list-row plan-row" key={plan.id}><summary><strong>{plan.title} · v{plan.version}</strong><small>{plan.weeks} weeks · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")} {plan.joined?" · Joined":""}</small></summary><p>Starts {dayLabel(plan.starts_on)}. Publishing a new version never updates earlier occurrences automatically.</p>
+      {plan.exercises.map((row,i)=><div className="plan-exercise" key={i}>{row.name} · {row.kind==="cardio"?`${row.sets} segment(s)`:`${row.sets} × ${row.reps}${row.repsMax?`–${row.repsMax}`:""}`}{row.fraction?` · ${row.fraction*100}% of estimated max`:""}</div>)}
+      <div className="actions"><button className="button" aria-pressed={plan.my_vote===true} onClick={()=>void action("vote-plan",{id:plan.id,support:true}).catch(e=>setError(e.message))}>Vote for ({plan.votes_for})</button><button className="button" aria-pressed={plan.my_vote===false} onClick={()=>void action("vote-plan",{id:plan.id,support:false}).catch(e=>setError(e.message))}>Vote against ({plan.votes_against})</button></div>
+      {!plan.joined&&plan.version===latest&&<Form label={prior?`Switch to v${plan.version}`:`Join v${plan.version}`} submit={d=>action("join-plan",{id:plan.id,replaceFuture:d.has("replace"),overrides:Object.fromEntries(loads.flatMap(({index,initial})=>{
+        const input=value(d,String(index));
+        return input===initial?[]:[[index,input===""?null:Number(input)]];
+      }))})}>
+       {prior&&<><PlanDiff before={prior} after={plan} formatUnits={profile.units}/><label className="checkline"><input type="checkbox" name="replace" required/>Replace my unmodified future sessions; keep completed and rescheduled sessions</label></>}
+       {loads.length>0&&<details><summary>Set personal loads</summary>{prior&&<p>Existing personal loads are carried forward. Clear a field to use the plan’s load instead.</p>}{loads.map(({index,name,initial})=><label key={index}>{index+1}. {name} ({profile.units==="metric"?"kg":"lb"})<input name={String(index)} type="number" min="0" step="any" defaultValue={initial}/></label>)}</details>}</Form>}
+      {plan.author===profile.id&&plan.version===latest&&<button className="button" onClick={()=>setForm({kind:"plan",plan})}>Create next version</button>}
+    </details>}):<Empty>No published plans yet.</Empty>}</section></>}
+    {tab==="quick"&&<section className="card card-pad"><h2>Log a workout</h2><p>Start an empty session and add strength sets or cardio segments. Use a past date to log historical training.</p>
+    <Form label="Start quick workout" submit={d=>start(value(d,"title"),undefined,{date:value(d,"when")||undefined})}><label>Workout name<input name="title" required maxLength={100} defaultValue="Quick workout"/></label><label>Date<input name="when" type="date" max={data.today} defaultValue={data.today}/></label></Form></section>}
+    {tab==="templates"&&<section className="card card-pad"><div className="section-line"><h2>Saved templates</h2><button className="button button-primary" onClick={()=>setForm({kind:"template"})}><Icon name="plus"/>New template</button></div>
+      {data.templates.length?data.templates.map(item=><details key={item.id} className="list-row plan-row"><summary><strong>{item.favorite?"★ ":""}{item.name}</strong><small>{item.exercises.length} movements · {item.visibility==="club"?"Club":"Private"}</small></summary><p>{item.exercises.map(row=>row.name).join(" · ")}</p>
+      <div className="actions"><button className="button button-primary" onClick={()=>void start(item.name,undefined,{exercises:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))}).catch(e=>setError(e.message))}>Start workout</button>
+      <button className="button" onClick={()=>void action("favorite",{id:item.id,on:!item.favorite}).catch(e=>setError(e.message))}>{item.favorite?"Unfavorite":"Favorite"}</button>
+      {item.athlete===profile.id&&<button className="button" onClick={()=>setForm({kind:"template",template:item})}>Edit</button>}
+      <button className="button" onClick={()=>setForm({kind:"template",seed:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))})}>Duplicate</button><button className="button" onClick={()=>setForm({kind:"plan",seed:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))})}>Use in plan</button></div>
+      </details>):<Empty>No saved templates yet.</Empty>}</section>}
+    {tab==="history"&&<History key={`${data.historyNext}:${importVersion}`} club={club} latest={{items:data.history,next:data.historyNext}}/>}
+    {tab==="history"&&<CsvImport action={action} onImported={()=>setImportVersion(n=>n+1)}/>}
+    {form&&<PlanEditor key={form.plan?.id??form.template?.id??`${form.kind}:${form.seed?.map(item=>item.name).join(",")}`} {...form} close={()=>setForm(null)} today={data.today} profile={profile} action={action}/>}
+    {error&&<p role="alert" className="error">{error}</p>}
+  </>;
+}
+function History({club,latest}:{club:string;latest:WorkoutHistory}){
+  const [loaded,setLoaded]=useState<WorkoutHistory|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const next=loaded?loaded.next:latest.next;
+  const rows=[...latest.items,...(loaded?.items??[]).filter(row=>!latest.items.some(item=>item.id===row.id))];
+  async function loadOlder(){
+    if(!next)return;
+    setBusy(true);setError("");
+    try{
+      const page=await api<WorkoutHistory>("workout-history",club,undefined,{cursor:next});
+      setLoaded(old=>({items:[...(old?.items??[]),...page.items],next:page.next}));
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <section className="card card-pad"><h2>My workouts</h2>{rows.length?rows.map(item=><div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{dayLabel(item.local_date)} · {item.visibility==="club"?"Club-visible":"Private"}</small></div><Link className="button" href={`/train/session/${item.id}`}>View</Link></div>):<Empty>No completed workouts yet.</Empty>}
+    {next&&<button className="button" disabled={busy} onClick={()=>void loadOlder()}>{busy?"Loading…":"Load older"}</button>}{error&&<p className="error" role="alert">{error}</p>}
+  </section>;
+}
+function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits:Profile["units"]}){
+  return <div className="form-grid plan-diff">{[before,after].map(plan=><div key={plan.id}><strong>v{plan.version} · {plan.title}</strong>
+    <small>{plan.weeks} {plan.weeks===1?"week":"weeks"} · Starts {dayLabel(plan.starts_on)} · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")}</small>
+    <small>Lighter weeks: {plan.lighter_weeks.join(", ")||"None"}</small>
+    <ul>{plan.exercises.map((raw,i)=>{
+      const row=exerciseUnits(raw,plan.input_units,formatUnits);
+      const prescription=row.kind==="cardio"?[
+        `${row.sets} segments`,row.distance!==undefined&&`${row.distance} ${formatUnits==="metric"?"km":"mi"}`,row.seconds!==undefined&&`${row.seconds}s per segment`,
+        row.pace&&`Pace: ${row.pace}`,row.paceFraction!==undefined&&`${row.paceFraction*100}% of mile speed`,row.zone!==undefined&&`Heart-rate zone ${row.zone}`
+      ]:[
+        `${row.sets} × ${row.reps}${row.repsMax?`–${row.repsMax}`:""}`,row.load!==undefined&&formatTrainingLoad(row.load,formatUnits),
+        row.fraction!==undefined&&`${row.fraction*100}% of estimated max`,row.effort!==undefined&&`RPE ${row.effort}`,row.superset&&`Superset: ${row.superset}`
+      ];
+      return <li key={i}>{[row.name,...prescription,`Rest: ${row.rest}s`,row.substitutions&&`Substitutions: ${row.substitutions}`,row.instructions].filter(Boolean).join(" · ")}</li>;
+    })}</ul>
+  </div>)}</div>;
+}
+function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"template"|"plan";template?:Template;plan?:Plan;seed?:Exercise[];close:()=>void;today:string;profile:Profile;action:Action}){
+  const [rows,setRows]=useState<Exercise[]>(()=>template?template.exercises.map(row=>exerciseUnits(row,template.input_units,profile.units)):plan?plan.exercises.map((row,index)=>({...exerciseUnits(row,plan.input_units,profile.units),entryId:row.entryId??planEntryId(plan.id,index)})):seed??defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)));
+  const heading=useRevealHeading();
+  const title=kind==="plan"?(plan?`Publish v${plan.version+1}`:"Publish a plan"):(template?"Edit template":"New template");
+  function patch(index:number,update:Partial<Exercise>){setRows(rows.map((row,i)=>i===index?{...row,...update}:row));}
+  function reorder(index:number,offset:number){
+    const list=[...rows];[list[index],list[index+offset]]=[list[index+offset],list[index]];setRows(list);
+  }
+  return <section className="card card-pad editor-panel"><div className="section-line"><h2 ref={heading} tabIndex={-1}>{title}</h2><button className="icon-button" aria-label="Close editor" onClick={close}><Icon name="close"/></button></div>
+    <Form label={kind==="plan"?"Publish plan":"Save template"} submit={async d=>{
+      const name=value(d,"name");
+      if(kind==="template") await action("template",{id:template?.id,version:template?.version,name,visibility:value(d,"visibility"),exercises:rows});
+      else await action("publish",{plan:plan?.plan,expectedVersion:plan?.version,title:name,start:value(d,"start"),weeks:Number(value(d,"weeks")),
+        weekdays:d.getAll("days").map(Number),lighter:value(d,"lighter").split(",").map(piece=>Number(piece.trim())).filter(Boolean),exercises:rows.map(row=>({...row,entryId:row.entryId??crypto.randomUUID()}))});
+      close();
+    }}>
+    <label>{kind==="plan"?"Plan name":"Template name"}<input name="name" required maxLength={100} defaultValue={template?.name??plan?.title}/></label>
+    {kind==="template"?<label>Visibility<select name="visibility" defaultValue={template?.visibility??"private"}><option value="private">Only me</option><option value="club">Share with club</option></select></label>:
+     <><div className="form-grid"><label>Start date<input name="start" type="date" defaultValue={plan?.starts_on??today} required/></label><label>Duration (weeks)<input type="number" list="duration-presets" name="weeks" min={1} max={52} defaultValue={plan?.weeks??8} required/><datalist id="duration-presets"><option value="8"/><option value="12"/><option value="16"/></datalist></label></div>
+     <fieldset><legend>Recurring training days</legend><div className="weekday-checks">{weekdays.map((day,index)=><label key={day} className="checkline"><input name="days" type="checkbox" value={index+1} defaultChecked={(plan?.weekdays??[1,2,4,6]).includes(index+1)}/>{day}</label>)}</div></fieldset>
+     <label>Lighter week numbers (comma-separated)<input name="lighter" defaultValue={plan?.lighter_weeks.join(",")??""} placeholder="4, 8"/></label></>}
+    {rows.map((row,i)=><fieldset key={i}><legend>{row.kind==="strength"?"Strength exercise":"Cardio prescription"} {i+1}</legend><div className="form-grid">
+      <label>Movement<input required value={row.name} onChange={e=>patch(i,{name:e.target.value})}/></label>
+      <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} step={1} change={sets=>patch(i,{sets:sets??1})}/>
+      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={1} step={1} change={repsMax=>patch(i,{repsMax})}/>
+      <ExerciseNum label={`Fixed load (${profile.units==="metric"?"kg":"lb"})`} value={row.load} change={load=>patch(i,{load})}/>
+      <ExerciseNum label="% of estimated max (optional)" value={row.fraction===undefined?undefined:row.fraction*100} change={fraction=>patch(i,{fraction:fraction===undefined?undefined:fraction/100})}/>
+      <ExerciseNum label="Effort target (RPE)" value={row.effort} change={effort=>patch(i,{effort})}/><label>Superset group<input value={row.superset??""} onChange={e=>patch(i,{superset:e.target.value})}/></label></>:
+      <><ExerciseNum label={`Distance (${profile.units==="metric"?"km":"mi"})`} value={row.distance} change={distance=>patch(i,{distance})}/>
+      <ExerciseNum label="Duration (seconds)" value={row.seconds} change={seconds=>patch(i,{seconds})}/><label>Target pace<input value={row.pace??""} onChange={e=>patch(i,{pace:e.target.value})}/></label>
+      <ExerciseNum label="% of mile speed (optional)" value={row.paceFraction===undefined?undefined:row.paceFraction*100} change={paceFraction=>patch(i,{paceFraction:paceFraction===undefined?undefined:paceFraction/100})}/>
+      <ExerciseNum label="Heart-rate zone" value={row.zone} min={1} change={zone=>patch(i,{zone})}/></>}
+      <ExerciseNum label="Rest (seconds)" value={row.rest} step={1} change={rest=>patch(i,{rest:rest??0})}/>
+      <label>Substitutions<input value={row.substitutions??""} onChange={e=>patch(i,{substitutions:e.target.value})}/></label>
+      </div><label>Instructions<textarea value={row.instructions??""} onChange={e=>patch(i,{instructions:e.target.value})}/></label>
+      <div className="actions"><button type="button" className="button" disabled={i===0} onClick={()=>reorder(i,-1)}>Move up</button><button type="button" className="button" disabled={i===rows.length-1} onClick={()=>reorder(i,1)}>Move down</button><button type="button" className="button" disabled={rows.length===1} onClick={()=>setRows(rows.filter((_,index)=>index!==i))}>Remove</button></div>
+    </fieldset>)}
+    <div className="actions"><button type="button" className="button" onClick={()=>setRows([...rows,newExercise("strength")])}>Add lift</button><button type="button" className="button" onClick={()=>setRows([...rows,newExercise("cardio")])}>Add cardio</button></div></Form>
+  </section>;
+}
+function ExerciseNum({label,value,change,min=0,step="any"}:{label:string;value?:number;change:(v:number|undefined)=>void;min?:number;step?:number|"any"}){
+  return <label>{label}<input type="number" step={step} min={min} value={value??""} onChange={e=>change(e.target.value===""?undefined:Number(e.target.value))}/></label>;
+}

@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: iron
+      POSTGRES_PASSWORD: iron_local
+      POSTGRES_DB: iron_society
+    ports:
+      - "127.0.0.1:54328:5432"
+    volumes:
+      - iron_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iron -d iron_society"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  iron_pg:

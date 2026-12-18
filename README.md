@@ -1,3 +1,59 @@
 # Iron Society
 
 A private athletic club for friends who train together.
+
+This branch implements the M1 training-loop preview: schedule workouts, log them on or offline, see shared results, and track benchmark goals. See [REQUIREMENTS.md](REQUIREMENTS.md) for the status and gaps against the specification. Competition seasons, challenges, coaching and connected training are not implemented here.
+
+## Run locally
+
+Prerequisites: Node 24 LTS, npm and Docker Compose. From the repository root:
+
+```sh
+cp .env.example .env.local
+docker compose up -d --wait
+npm ci
+npm run db:migrate
+npm run db:seed
+npm run dev
+```
+
+Open **http://localhost:3000/home**. Demo mode is labeled in the UI. Choose **Alex Morgan** (owner) or **Bea Santos** (member) for Foundry Athletics. Open a second browser profile or incognito window to use both accounts at once. Cal is a commissioner, Eli belongs to the separate Summit Athletics club, and Frankie owns the empty demo club.
+
+Sign-in by email code also works locally in sandbox mode. Enter an email, then read the six-digit code from the server terminal's `[sandbox email]` line. No email actually leaves the machine. For a browser preview, restrict access to authorized reviewers; anyone with preview access can act as a fictional demo athlete.
+
+## Five-minute walkthrough
+
+1. As Alex, open Home and start today's strength session. Check off a set; open Calendar and use **Resume workout** to return to your draft.
+2. In Bea's independent session, start her corresponding scheduled workout. Compare the first exercise: Alex sees 205 lb; Bea sees 170 lb, scaled to their seeded results.
+3. Complete a set as Bea and choose **Finish workout → Confirm Finish**, keeping it club-visible. Alex should see the update on Home within eight seconds and can clap for it.
+4. From Bea's summary, choose **Edit workout**, make it private, and save. Alex's activity and club totals no longer include that workout.
+5. On Bea's Progress screen, pick **Mile** and inspect her 53.3% demo goal. Use Alex's Clubhouse to create a one-time invitation, then open it in a different profile to review the club before accepting.
+
+For the offline path, begin a workout while online on a secure origin, wait for **Offline logging ready**, then disconnect. Complete sets and reload the same URL. Confirm Finish offline and reconnect to sync it. Use conflict controls to select your local draft or the latest server version if another device saved in the meantime.
+
+Use a production build to verify offline reload: run `npm run build && npm run start -- --port 3100`, then try the flow at `http://localhost:3100`. Under `next dev`, reloading offline can stall on “Opening the clubhouse…” because the development shell and assets are not a stable offline build.
+
+In **Train → History**, download the CSV template to import historical strength or cardio. Map the columns, check the error and duplicate preview, then confirm. Imports start private. Only exact repeats of earlier imports are recognized as duplicates; review suspected matches to manually entered workouts before importing.
+
+## Checks and data
+
+```sh
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright starts a production build on port 3100 by default and uses local demo data. Run it only against disposable fixtures: it writes test clubs and workouts. Set `IRON_SCREENSHOTS` to an absolute directory to capture six walkthrough screenshots. Set `IRON_TEST_URL` to reuse an already running server. Tests that manipulate timestamps directly use `DATABASE_URL` or the Compose database default; the browser server and the test runner must point to the same database.
+
+`npm run db:seed` adds fixtures only when `IRON_DEMO=1`. `IRON_CLOCK` can freeze the application and seed time in demo mode (ISO instant, set before migration/seed and restart the app after changing it). `npm run db:reset && npm run db:seed` is destructive and works only on a local database with `IRON_ALLOW_RESET=1`. Never use your real club database for reset, seed or these tests.
+
+## Engineering choices and production checklist
+
+- The app uses Next.js App Router, strict TypeScript, React, CSS, PostgreSQL, Zod, IndexedDB, Vitest and Playwright. A private PostgreSQL server replaces Supabase locally, and plain CSS replaces Tailwind. Database access stays behind authenticated server endpoints; the service database role must never be available to browsers. Tables enable default-deny RLS for unprivileged SQL connections. The server service role owns the tables and explicitly authorizes requests.
+- Training facts are the source of truth. Wrap-up/edit/discard record facts and outbox events transactionally. The preview reads records and feed summaries directly from current visible facts, so revocation does not await a background worker. A scheduled projection/notifications worker and third-party adapters remain unimplemented.
+- **Do not deploy this preview as a production club with the sandbox settings.** For production, provision a private PostgreSQL instance with TLS and managed backups, inject `DATABASE_URL` through the host secret store, and disable `IRON_DEMO`, `IRON_EMAIL_MODE=sandbox`, `IRON_ALLOW_RESET` and `IRON_CLOCK`. Build with `npm ci && npm run build`, apply `npm run db:migrate` using the migration account, then run `npm run start` behind HTTPS with host headers preserved. Do not bake credentials into the build or assets.
+- Before opening the service to real members, wire a transactional delivery provider into `sendCode` in `lib/server/auth.ts` (or replace the sandbox adapter with production auth), remove code logging, configure rate limiting behind your trusted proxy, verify delivered codes, links, redirects and secure cookie behavior, then create the first owner after verified sign-in. Keep invitations and notifications in sandbox until delivery is verified. Missing production credentials are not substituted with demo sign-in.
+- Use least-privilege runtime database permissions and nonpublic object storage before enabling media. Configure lifecycle policies, monitoring and encrypted backup retention for the production database. Before each migration, snapshot the database; if migration fails, the current migration rolls back atomically. For recovery after a successful but bad migration, restore the prior snapshot to a new database, validate membership, workouts, and records there and then switch the application connection. Rehearse this with nonproduction data first; this branch has not performed a production restore rehearsal.
