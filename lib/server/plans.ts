@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
 import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, previousPlanLoad, sharing, slug, uuid, type Exercise } from "../training";
@@ -14,7 +15,9 @@ export const planInput=z.object({
 export const templateInput=z.object({ id:uuid.optional(), version:z.number().int().positive().optional(),
   name:z.string().trim().min(1).max(100), exercises, visibility:sharing });
 export const moveInput=z.object({id:uuid,due:date,version:z.number().int().positive(),future:z.boolean().default(false),allowOverlap:z.boolean().default(false)});
-export const groupInput=z.object({title:z.string().trim().min(1).max(100),due:date});
+const groupSource=z.object({kind:z.enum(["template","plan"]),id:uuid});
+export const groupInput=z.object({title:z.string().trim().min(1).max(100),due:date,workout:groupSource.nullish()});
+export const groupWorkoutInput=z.object({id:uuid,workout:groupSource.nullable()});
 export async function saveTemplate(c:ClubContext,input:z.infer<typeof templateInput>,mode:string) {
   const params=[c.id,c.athlete,input.name,JSON.stringify(input.exercises),input.visibility,mode];
   const {rows:[row]}=input.id ?
@@ -102,27 +105,7 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
         and o.status='scheduled' and not o.overridden and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
         [c.id,c.athlete,plan.plan,today,joinedAt,[...replacing.values()]]);
       }
-      const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original,index)=>{
-        const item=exerciseUnits(original,plan.input_units,mode);
-        const key=keysByIndex.get(index);
-        if(key!==undefined&&Object.hasOwn(personalLoads,key)) return {...item,load:personalLoadInUnits(personalLoads[key],mode),source:"Manual override"};
-        if(item.kind==="cardio" && item.paceFraction && item.distance) {
-          const {rows:[reference]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2
-            and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);
-          const age=reference?Math.floor((+now()-+reference.performed_at)/86400000):Infinity;
-          if(age>90)return {...item,source:"No recent mile result • enter a manual time"};
-          return {...item,seconds:Math.round(intervalSeconds(Number(reference.value),1609.344,toMillimeters(item.distance,mode)/1000,item.paceFraction)),
-            source:`Measured mile · ${age} days old`};
-        }
-        if(item.kind!=="strength" || !item.fraction) return item;
-        const {rows:[latest]}=await client.query(
-          `select value,performed_at from observations where club=$1 and athlete=$2 and metric=$3 and protocol='estimated-v1'
-           and performed_at<=$4 order by performed_at desc,value desc limit 1`,[c.id,c.athlete,liftMetric(item.name),now()]);
-        const age=latest?Math.floor((+now()-+latest.performed_at)/86400000):Infinity;
-        if(age>90) return {...item,load:undefined,source:"No recent estimate • enter a manual load"};
-        return {...item,load:roundLoad(fromGrams(Number(latest.value),mode),item.fraction,mode==="metric"?2.5:5),
-          source:`Estimated max · ${age} days old`};
-      }));
+      const rows=await scaleExercises(client,c,plan.exercises,plan.input_units,mode,personalLoads,keysByIndex);
       for(const due of dates) {
         if(upgrading&&!replacesDue(due)) continue;
         const week=1+Math.floor(DateTime.fromISO(due,{zone:"UTC"}).diff(DateTime.fromISO(plan.start,{zone:"UTC"}),"days").days/7);
@@ -138,6 +121,29 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
     const {rows}=await client.query("select id,due::text,prescription from occurrences where athlete=$1 and plan_version=$2 order by due",[c.athlete,id]);
     return rows;
   });
+}
+async function scaleExercises(client:PoolClient,c:Pick<ClubContext,"id"|"athlete">,rows:Exercise[],inputUnits:string,mode:string,
+  loads:Record<string,number>,keys=new Map(planLifts(rows).map(({index,key})=>[index,key]))){
+  return Promise.all(rows.map(async(original,index)=>{
+    const item=exerciseUnits(original,inputUnits,mode);
+    const key=keys.get(index);
+    if(key!==undefined&&Object.hasOwn(loads,key))return {...item,load:personalLoadInUnits(loads[key],mode),source:"Manual override"};
+    if(item.kind==="cardio"&&item.paceFraction&&item.distance){
+      const {rows:[reference]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2
+        and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);
+      const age=reference?Math.floor((+now()-+reference.performed_at)/86400000):Infinity;
+      if(age>90)return {...item,source:"No recent mile result • enter a manual time"};
+      return {...item,seconds:Math.round(intervalSeconds(Number(reference.value),1609.344,toMillimeters(item.distance,mode)/1000,item.paceFraction)),
+        source:`Measured mile · ${age} days old`};
+    }
+    if(item.kind!=="strength"||!item.fraction)return item;
+    const {rows:[latest]}=await client.query(`select value,performed_at from observations where club=$1 and athlete=$2 and metric=$3 and protocol='estimated-v1'
+      and performed_at<=$4 order by performed_at desc,value desc limit 1`,[c.id,c.athlete,liftMetric(item.name),now()]);
+    const age=latest?Math.floor((+now()-+latest.performed_at)/86400000):Infinity;
+    if(age>90)return {...item,load:undefined,source:"No recent estimate • enter a manual load"};
+    return {...item,load:roundLoad(fromGrams(Number(latest.value),mode),item.fraction,mode==="metric"?2.5:5),
+      source:`Estimated max · ${age} days old`};
+  }));
 }
 export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInput>) {
   return transaction(async(client)=>{
@@ -189,13 +195,79 @@ export async function votePlan(c:ClubContext,id:string,support:boolean) {
 }
 export async function planMeetup(c:ClubContext,input:z.infer<typeof groupInput>) {
   if(input.due<todayFor(c))throw new Problem(400,"Meetup must be today or later.");
-  const {rows:[row]}=await db.query("insert into group_workouts(club,host,title,due) values($1,$2,$3,$4) returning id",[c.id,c.athlete,input.title,input.due]);
-  return row;
+  return transaction(async client=>{
+    const workout=await groupPrescription(client,c,input.workout);
+    const {rows:[row]}=await client.query("insert into group_workouts(club,host,title,due,workout) values($1,$2,$3,$4,$5) returning id",
+      [c.id,c.athlete,input.title,input.due,workout]);
+    return row;
+  });
+}
+type GroupPrescription=z.infer<typeof groupSource>&{name:string;exercises:Exercise[];units:string};
+type GroupSession={id:string;host:string;title:string;due:string;workout:GroupPrescription|null};
+async function groupPrescription(client:PoolClient,c:ClubContext,source:z.infer<typeof groupSource>|null|undefined):Promise<GroupPrescription|null>{
+  if(!source)return null;
+  const {rows:[row]}=await client.query<Pick<GroupPrescription,"name"|"exercises"|"units">>(source.kind==="template"?
+    `select t.name,t.exercises,t.input_units units from templates t join memberships m on (m.club,m.athlete)=(t.club,t.athlete) and m.status='active'
+      where t.club=$1 and t.id=$2 and (t.athlete=$3 or t.visibility='club')`:
+    `select coalesce(v.session_title,p.title) name,v.exercises,v.input_units units from plan_versions v
+      join plans p on p.id=v.plan join memberships m on (m.club,m.athlete)=(p.club,p.author) and m.status='active'
+      where v.club=$1 and v.id=$2`,source.kind==="template"?[c.id,source.id,c.athlete]:[c.id,source.id]);
+  if(!row)throw new Problem(404,"Workout attachment not found.");
+  return {...source,...row};
+}
+async function lockedMeetup(client:PoolClient,c:ClubContext,id:string){
+  const {rows:[group]}=await client.query<GroupSession>(`select g.id,g.host,g.title,g.due::text,g.workout from group_workouts g
+    join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
+    where g.club=$1 and g.id=$2 and g.due>=$3 for update of g`,[c.id,id,todayFor(c)]);
+  if(!group)throw new Problem(404,"Upcoming meetup not found.");
+  return group;
+}
+async function groupOccurrence(client:PoolClient,club:string,group:GroupSession,athlete:string,mode:string,attending:boolean,replace:boolean){
+  const {rows:[existing]}=await client.query<{id:string;status:string;started:boolean}>(`select o.id,o.status,
+    exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded') started
+    from occurrences o where o.group_workout=$1 and o.athlete=$2`,[group.id,athlete]);
+  if(existing?.started)return;
+  if(!attending||!group.workout){
+    if(existing&&existing.status!=="superseded")await client.query(`update occurrences set status='superseded',superseded_at=$2,version=version+1 where id=$1`,
+      [existing.id,now()]);
+    return;
+  }
+  if(existing&&existing.status!=="superseded"&&!replace)return;
+  const source=group.workout;
+  const overrides=source.kind==="plan"?(await client.query<{load_overrides_g:Record<string,number>}>(
+    "select load_overrides_g from enrollments where club=$1 and athlete=$2 and plan_version=$3",[club,athlete,source.id])).rows[0]?.load_overrides_g:{};
+  const prescription=JSON.stringify({units:mode,exercises:await scaleExercises(client,{id:club,athlete},source.exercises,source.units,mode,overrides??{})});
+  if(existing){
+    await client.query(`update occurrences set prescription=$2,version=version+1,
+      status=case when status='superseded' then 'scheduled'::occurrence_status else status end,superseded_at=null
+      where id=$1`,[existing.id,prescription]);
+  }else{
+    await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,group_workout)
+      values($1,$2,$3,$4,$4,$5,$6,$7)`,[club,athlete,group.title,group.due,prescription,now(),group.id]);
+  }
+}
+export async function setMeetupWorkout(c:ClubContext,input:z.infer<typeof groupWorkoutInput>){
+  return transaction(async client=>{
+    const group=await lockedMeetup(client,c,input.id);
+    if(group.host!==c.athlete)throw new Problem(403,"Only the host can change the attached workout.");
+    if(group.due===todayFor(c))throw new Problem(400,"Change the attached workout before the meetup date.");
+    group.workout=await groupPrescription(client,c,input.workout);
+    await client.query("update group_workouts set workout=$2 where id=$1",[group.id,group.workout]);
+    const {rows}=await client.query<{id:string;units:string}>(`select a.id,a.units from group_rsvps r join athletes a on a.id=r.athlete
+      join memberships m on (m.club,m.athlete)=(r.club,r.athlete) and m.status='active'
+      where r.group_workout=$1 and r.attending order by a.id for update of a`,[group.id]);
+    for(const a of rows)await groupOccurrence(client,c.id,group,a.id,a.units,true,true);
+    return {id:group.id};
+  });
 }
 export async function rsvp(c:ClubContext,id:string,attending:boolean) {
-  const {rowCount}=await db.query(`insert into group_rsvps(group_workout,club,athlete,attending)
-    select g.id,g.club,$2,$4 from group_workouts g join memberships m on m.club=g.club and m.athlete=g.host and m.status='active'
-    where g.club=$1 and g.id=$3 and g.due>=$5 on conflict(group_workout,athlete) do update set attending=excluded.attending`,
-  [c.id,c.athlete,id,attending,todayFor(c)]);
-  if(!rowCount)throw new Problem(404,"Upcoming meetup not found.");
+  return transaction(async client=>{
+    const group=await lockedMeetup(client,c,id);
+    const {rows:[athlete]}=await client.query<{units:string}>(`select a.units from athletes a join memberships m on m.athlete=a.id
+      where m.club=$1 and a.id=$2 and m.status='active' for update of a`,[c.id,c.athlete]);
+    if(!athlete)throw new Problem(403,"Club membership is no longer active.");
+    await client.query(`insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,$4)
+      on conflict(group_workout,athlete) do update set attending=excluded.attending`,[id,c.id,c.athlete,attending]);
+    await groupOccurrence(client,c.id,group,c.athlete,athlete.units,attending,false);
+  });
 }

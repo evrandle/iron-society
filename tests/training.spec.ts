@@ -4,6 +4,7 @@ import { createHash,randomUUID } from "node:crypto";
 import type { Bootstrap,Dashboard,FullWorkout,WorkoutHistory } from "../lib/view";
 import { planEntryId,type Draft } from "../lib/training";
 import { autoMapping,csvTemplate,parseCSV } from "../lib/csv";
+import { DateTime } from "luxon";
 
 const alex="alex@iron.example",bea="bea@iron.example",eli="eli@iron.example";
 async function auth(client:APIRequestContext,email:string){
@@ -200,6 +201,86 @@ test("a carried-over metric load stays loggable after switching to pounds",async
     await updateUnits(actor!.units);
     await owner.dispose();
   }
+});
+test("group workout RSVPs keep one scaled personal session and the feed groups only shared results",async({page,playwright,baseURL})=>{
+  const owner=page.request,member=await playwright.request.newContext({baseURL});
+  const [alexAccount,beaAccount]=await Promise.all([auth(owner,alex),auth(member,bea)]);
+  const club=await newClub(owner);
+  await ok(accept(member,(await invite(owner,club)).token));
+  const today=(await state(owner,club)).today;
+  const due=DateTime.fromISO(today).plus({days:1}).toISODate()!;
+  const exercises=[{name:"Bench press",kind:"strength",sets:4,reps:5,fraction:.75,rest:90}];
+  for(const [client,value] of [[owner,275],[member,225]] as const)await ok(mutation(client,"test",club,
+    {value,metric:"bench-press",units:"imperial",date:today,visibility:"private"}));
+  const template=await ok<{id:string}>(mutation(owner,"template",club,{name:"Crew template",exercises:[{...exercises[0],fraction:undefined,load:135}],visibility:"private"}));
+  const plan=await ok<{id:string}>(mutation(owner,"publish",club,{title:"Crew 4×5",start:today,weeks:4,weekdays:[1,2,3,4,5,6,7],exercises}));
+  const source={kind:"plan",id:plan.id};
+  const title="Crew group session";
+  await page.goto(`/home/club/${club}`);
+  await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
+  await page.getByRole("navigation",{name:"Primary"}).getByRole("link",{name:"Calendar"}).click();
+  await page.getByRole("button",{name:"Schedule a meetup"}).click();
+  await page.getByLabel("Meetup title").fill(title);
+  await page.getByLabel("Date",{exact:true}).fill(due);
+  await page.getByRole("combobox",{name:"Attached workout",exact:true}).selectOption(`template:${template.id}`);
+  await page.getByRole("button",{name:"Invite the club"}).click();
+  const dayInWeek=DateTime.fromISO(today).weekday;
+  if(dayInWeek===7){
+    await page.getByRole("button",{name:"Schedule a meetup"}).waitFor();
+    await page.getByRole("button",{name:"Next week"}).click();
+  }
+  const card=page.getByRole("region",{name:title});
+  await expect(card.getByText("Group workout: Crew template")).toBeVisible();
+  const meetupState=(client:APIRequestContext)=>ok<Dashboard>(client.get(`/api/dashboard?club=${club}&start=${due}&end=${due}`));
+  const {id}=(await meetupState(owner)).meetups.find(x=>x.title===title)!;
+  const respond=(client:APIRequestContext,attending:boolean)=>ok(mutation(client,"rsvp",club,{id,attending}));
+  const scheduled=async(client:APIRequestContext)=>(await meetupState(client)).occurrences.filter(x=>x.mine&&x.title===title);
+  await Promise.all([respond(owner,true),respond(member,true),respond(member,true)]);
+  const [before]=await scheduled(member);
+  expect(before.prescription?.exercises[0].load).toBe(135);
+  expect((await mutation(member,"meetup-workout",club,{id,workout:source})).status()).toBe(403);
+  await card.getByText("Change attached workout",{exact:true}).click();
+  await card.getByRole("combobox",{name:"Attached workout",exact:true}).selectOption(`plan:${plan.id}`);
+  await card.getByRole("button",{name:"Save attached workout"}).click();
+  await expect(card.getByText("Group workout: Crew 4×5")).toBeVisible();
+  await respond(member,false);
+  expect(await scheduled(member)).toHaveLength(0);
+  await Promise.all([respond(member,true),respond(member,true)]);
+  const [alexSession,beaSession]=await Promise.all([scheduled(owner),scheduled(member)]);
+  expect(alexSession).toHaveLength(1);
+  expect(beaSession).toHaveLength(1);
+  expect(beaSession[0].id).toBe(before.id);
+  expect(alexSession[0].id).not.toBe(beaSession[0].id);
+  expect([alexSession[0],beaSession[0]].map(x=>x.prescription?.exercises[0].load)).toEqual([205,170]);
+  const finish=async(client:APIRequestContext,occurrence:string,visibility:"private"|"club",load:number)=>{
+    const start=await ok<{id:string}>(mutation(client,"start",club,{occurrence,title,units:"imperial",operation:randomUUID()}));
+    const logged=await workout(client,club,start.id);
+    const draft={...logged.draft,rows:logged.draft.rows.map((s,i)=>({...s,load,done:i===0})),note:"Not a club note"};
+    const saved=await ok<{version:number}>(mutation(client,"finish",club,{id:start.id,version:logged.version,visibility,draft,operation:randomUUID()}));
+    return {id:start.id,draft,version:saved.version};
+  };
+  const a=await finish(owner,alexSession[0].id,"club",205);
+  const b=await finish(member,beaSession[0].id,"private",170);
+  await respond(member,false);
+  await respond(member,true);
+  expect(await scheduled(member)).toMatchObject([{id:beaSession[0].id,completed:b.id}]);
+  const getMeetup=async(client:APIRequestContext)=>(await meetupState(client)).meetups.find(x=>x.id===id);
+  expect((await getMeetup(owner))?.attendees).toMatchObject([{id:alexAccount.actor!.id,result:{id:a.id}},{id:beaAccount.actor!.id,result:null}]);
+  expect((await getMeetup(member))?.attendees[1].result).toMatchObject({id:b.id,visibility:"private"});
+  expect((await state(owner,club)).activity.items).toMatchObject([{id,group:{results:[{id:a.id}]}}]);
+  await ok(mutation(member,"edit",club,{...b,title,visibility:"club",operation:randomUUID()}));
+  const shared=(await state(owner,club)).activity.items;
+  expect(shared).toHaveLength(1);
+  expect(shared[0].group?.results.map(result=>result.id).sort()).toEqual([a.id,b.id].sort());
+  const sharedMeetup=await getMeetup(owner);
+  expect(sharedMeetup?.attendees[1].result).toMatchObject({id:b.id,visibility:"club",rows:[{exercise:"Bench press",load:170,reps:5}]});
+  expect(JSON.stringify(sharedMeetup)).not.toContain("Not a club note");
+  await page.goto(`/home/club/${club}`);
+  const post=page.getByRole("article").filter({has:page.getByRole("heading",{name:title})});
+  await expect(post).toHaveCount(1);
+  await expect(post.getByText("Alex Morgan",{exact:true})).toBeVisible();
+  await expect(post.getByText("Bea Santos",{exact:true})).toBeVisible();
+  await member.dispose();
 });
 test("scheduled team RSVP, privacy-safe CSV import, and account deletion",async({playwright,baseURL})=>{
   const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));

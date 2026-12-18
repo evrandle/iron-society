@@ -2,28 +2,32 @@
 import { useEffect,useId,useState } from "react";
 import { DateTime } from "luxon";
 import { api,APIError } from "@/lib/client";
-import { fromGrams,fromMillimeters } from "@/lib/domain";
+import { formatTime,fromGrams,fromMillimeters } from "@/lib/domain";
 import { formatTrainingLoad } from "@/lib/training";
-import type { Action,Club,Dashboard,Feed,FeedItem,Occurrence,Profile } from "@/lib/view";
+import type { Action,Club,Dashboard,Feed,FeedItem,Meetup,Occurrence,Profile,Workout } from "@/lib/view";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,useRevealHeading,value } from "./common";
 
 type Shared={data:Dashboard;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
-function ActivityPost({item,club,profile,action}:{item:FeedItem;club:Club;profile:Profile;action:Action}) {
+function resultTotals(item:Pick<Workout,"volume_g"|"distance_mm">,profile:Profile){
+  const metric=profile.units==="metric";
+  return [
+    Number(item.volume_g)>0&&`${formatNumber(fromGrams(Number(item.volume_g),profile.units))} ${metric?"kg":"lb"} lifted`,
+    Number(item.distance_mm)>0&&`${formatNumber(fromMillimeters(Number(item.distance_mm),profile.units),2)} ${metric?"km":"mi"}`,
+  ].filter(Boolean).join(" · ");
+}
+function ActivityPost({item,club,profile,action,grouped=false}:{item:FeedItem;club:Club;profile:Profile;action:Action;grouped?:boolean}) {
   const [expanded,setExpanded]=useState(false),[draft,setDraft]=useState(""),[error,setError]=useState("");
   const thread=useId();
   function feedback(name:string,body:object) {
     setError("");
     void action(name,body).catch(e=>setError(e.message));
   }
-  const unit=profile.units==="metric";
-  const totals=[
-    Number(item.volume_g)>0&&`${formatNumber(fromGrams(Number(item.volume_g),profile.units))} ${unit?"kg":"lb"} lifted`,
-    Number(item.distance_mm)>0&&`${formatNumber(fromMillimeters(Number(item.distance_mm),profile.units),2)} ${unit?"km":"mi"}`
-  ].filter(Boolean);
-  return <article className="post">
+  const totals=resultTotals(item,profile);
+  const Container=grouped?"div":"article";
+  return <Container className="post">
     <div className="avatar post-avatar">{item.initials||initials(item.name)}</div><div className="post-content">
       <div className="post-top"><strong>{item.name}</strong><span>{dayLabel(item.performed_at)}</span></div>
-      <p>{item.title}</p>{totals.length>0&&<div className="meta">{totals.join(" · ")}</div>}
+      {!grouped&&<p>{item.title}</p>}{totals&&<div className="meta">{totals}</div>}
       {item.prs.length>0&&<span className="tag record"><Icon name="record" size={14}/> Personal record · {item.prs.join(", ").replaceAll("-"," ")}</span>}
       <div className="post-controls">
         <button className={item.reacted?"reaction reacted":"reaction"} aria-pressed={item.reacted} aria-label={`Applaud · ${item.reactions} reactions`} onClick={()=>feedback("react",{id:item.id,on:!item.reacted})}><Icon name="applaud" size={15}/>{item.reactions}</button>
@@ -39,7 +43,7 @@ function ActivityPost({item,club,profile,action}:{item:FeedItem;club:Club;profil
       </div>
       {error&&<p className="error" role="alert">{error}</p>}
     </div>
-  </article>;
+  </Container>;
 }
 export function Home({data,club,profile,action,start}:Shared&{club:Club}){
   const [older,setOlder]=useState<Feed|null>(null),[cursor,setCursor]=useState(""),[error,setError]=useState("");
@@ -88,7 +92,10 @@ export function Home({data,club,profile,action,start}:Shared&{club:Club}){
     <div className="home-columns">
       <section><div className="section-line"><div><span className="eyebrow">THE CLUBHOUSE</span><h2>Club activity</h2></div><span className="tag"><i/> LIVE FEED</span></div>
         <div className="card feed">{cursor&&!older?<div className="empty" role="status">Loading older activity…</div>:feed.length?
-          feed.map(item=><ActivityPost key={item.id} item={item} club={club} profile={profile} action={updateActivity}/>):
+          feed.map(item=>item.group?<article key={item.id} className="card-pad">
+            <span className="eyebrow">GROUP SESSION · {dayLabel(item.group.due)}</span><h3>{item.title}</h3>
+            {item.group.results.map(result=><ActivityPost key={result.id} item={result} club={club} profile={profile} action={updateActivity} grouped/>)}
+          </article>:<ActivityPost key={item.id} item={item} club={club} profile={profile} action={updateActivity}/>):
           <Empty>{cursor?"No shared workouts on this page.":"No shared workouts yet. Finish a workout and share it to get the conversation started."}</Empty>}
         {cursor&&<button className="button feed-more" onClick={()=>{setOlder(null);setCursor("");}}>Back to latest activity</button>}
         {next&&<button className="button feed-more" onClick={()=>{setOlder(null);setCursor(next);}}>Load older activity</button>}</div>
@@ -118,14 +125,48 @@ export function Calendar({data,profile,startWeek,setWeek,action,start}:Shared&{s
     <div className="mobile-agenda">{days.map(date=><section key={date.toISODate()} className={date.toISODate()===data.today?"is-today":""}><h3>{date.toFormat("ccc, LLL d")} {date.toISODate()===data.today&&<small>Today</small>}</h3>{forDay(date.toISODate()!).length?forDay(date.toISODate()!).map(item=><div key={item.id}><span>{item.mine?"You":data.members.find(member=>member.id===item.athlete)?.name}</span>{session(item)}</div>):<p className="meta">Nothing scheduled</p>}</section>)}</div></div>
     {editing&&<OccurrenceDetails key={editing.id} occurrence={editing} today={data.today} action={action} start={start} close={()=>setEditing(current=>current===editing?null:current)}/>}
     <section className="card card-pad"><div className="section-line"><h2>Group meetups</h2><button className="button" aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?"Close form":"Schedule a meetup"}</button></div>
-    {creating&&<Form label="Invite the club" submit={async d=>{await action("meetup",{title:value(d,"title"),due:value(d,"date")});setCreating(false);}}>
-      <div className="form-grid"><label>Meetup title<input name="title" required maxLength={100}/></label><label>Date<input name="date" type="date" min={data.today} defaultValue={data.today} required/></label></div>
-      <p className="meta">Title and date are shared with the club; coordinate precise locations privately. RSVPs don’t log a workout.</p>
+    {creating&&<Form label="Invite the club" submit={async d=>{await action("meetup",{title:value(d,"title"),due:value(d,"date"),workout:meetupSource(d)});setCreating(false);}}>
+      <div className="form-grid"><label>Meetup title<input name="title" required maxLength={100}/></label><label>Date<input name="date" type="date" min={data.today} defaultValue={data.today} required/></label><MeetupWorkout data={data}/></div>
+      <p className="meta">An attached workout adds a personal calendar session for everyone going. Attendees log their own results and choose whether to share them. Attachments are shared with the attendees; coordinate precise locations privately.</p>
     </Form>}
-    {meetups.length?meetups.map(item=><div className="list-row" key={item.id}><div><strong>{item.title}</strong><small>{dayLabel(item.due)} · {item.host} · {item.attending} going</small></div>{item.due>=data.today&&<div className="actions"><button className="button" aria-pressed={item.my_rsvp===true} onClick={()=>void action("rsvp",{id:item.id,attending:true}).catch(e=>setError(e.message))}>Going</button><button className="button" aria-pressed={item.my_rsvp===false} onClick={()=>void action("rsvp",{id:item.id,attending:false}).catch(e=>setError(e.message))}>Can’t go</button></div>}</div>):<Empty>No group meetups this week.</Empty>}</section>
+    {meetups.length?meetups.map(item=><MeetupCard key={item.id} meetup={item} data={data} profile={profile} action={action} onError={setError}/>):<Empty>No group meetups this week.</Empty>}</section>
     {missed.length>0&&<section className="card card-pad"><h2>Missed sessions</h2><div className="missed">{missed.map(item=><div key={item.id}>{dayLabel(item.due)} {session(item)}</div>)}</div></section>}
     {error&&<p role="alert" className="error">{error}</p>}
   </>;
+}
+function meetupSource(form:FormData){
+  const [kind,id]=value(form,"workout").split(":");
+  return id?{kind,id}:null;
+}
+function MeetupWorkout({data,workout}:{data:Dashboard;workout?:Meetup["workout"]}){
+  const selected=workout?.id?`${workout.kind}:${workout.id}`:"";
+  const known=workout?.kind==="template"?data.templates.some(t=>t.id===workout.id):data.plans.some(p=>p.id===workout?.id);
+  return <label>Attached workout<select name="workout" defaultValue={selected}>
+    <option value="">Meetup only</option>
+    {selected&&!known&&<option value={selected} disabled>{workout?.name} (saved attachment)</option>}
+    {data.templates.length>0&&<optgroup label="Templates">{data.templates.map(t=><option key={t.id} value={`template:${t.id}`}>{t.name}</option>)}</optgroup>}
+    {data.plans.length>0&&<optgroup label="Plan sessions">{data.plans.map(p=><option key={p.id} value={`plan:${p.id}`}>{p.title} · v{p.version}</option>)}</optgroup>}
+  </select></label>;
+}
+function MeetupCard({meetup,data,profile,action,onError}:{meetup:Meetup;data:Dashboard;profile:Profile;action:Action;onError:(message:string)=>void}){
+  return <section className="card-pad" aria-label={meetup.title}>
+    <div className="section-line"><div><h3>{meetup.title}</h3><p className="meta">{dayLabel(meetup.due)} · {meetup.host} · {meetup.attending} going</p></div>
+      {meetup.due>=data.today&&<div className="actions">{[true,false].map(attending=><button key={String(attending)} className="button" aria-pressed={meetup.my_rsvp===attending}
+        onClick={()=>void action("rsvp",{id:meetup.id,attending}).catch(e=>onError(e.message))}>{attending?"Going":"Can’t go"}</button>)}</div>}</div>
+    {meetup.workout&&<p>Group workout: {meetup.workout.name}</p>}
+    {meetup.attendees.length>0&&<ul>{meetup.attendees.map(({id,name,result})=><li key={id}>{name}{result&&<>
+      {" · "}{resultTotals(result,profile)||"Workout completed"}{id===profile.id&&<> · {result.visibility==="private"?"Only you can see this result":"Shared with the club"}
+        {" · "}<Link href={`/train/session/${result.id}`}>View your workout</Link></>}
+      {result.rows.length>0&&<details><summary>Logged results · {name}</summary><ul>{result.rows.map(row=><li key={row.id}>{row.exercise} · {row.kind==="strength"?
+        `${row.reps} reps at ${formatTrainingLoad(Number(row.load),result.units)}`:
+        `${row.distance} ${result.units==="metric"?"km":"mi"} in ${formatTime(Number(row.seconds))}`}</li>)}</ul></details>}
+    </>}</li>)}</ul>}
+    {meetup.mine&&meetup.due>data.today&&<details><summary>Change attached workout</summary><Form label="Save attached workout" submit={async d=>{
+      const selected=meetupSource(d);
+      if(selected?.id===meetup.workout?.id&&selected?.kind===meetup.workout?.kind)return;
+      await action("meetup-workout",{id:meetup.id,workout:selected});
+    }}><MeetupWorkout key={meetup.workout?.id??"none"} data={data} workout={meetup.workout}/></Form></details>}
+  </section>;
 }
 function OccurrenceDetails({occurrence,today,action,start,close}:Pick<Shared,"action"|"start">&{occurrence:Occurrence;today:string;close:()=>void}){
   const [error,setError]=useState(""),[overlap,setOverlap]=useState(false);

@@ -98,8 +98,31 @@ async function seedCoaching(client){
     select c.id,m.athlete,'sportswriter' from clubs c join memberships m on m.club=c.id and m.role='owner'
     where c.name='Foundry Athletics' and m.status='active' on conflict do nothing`);
 }
+async function seedGroupWorkout(client){
+  const {rows:[plan]}=await client.query(`select p.club,p.author,p.title,c.timezone,v.id,v.exercises,v.input_units
+    from plans p join clubs c on c.id=p.club join plan_versions v on v.plan=p.id and v.version=1
+    where c.name='Foundry Athletics' and p.title='Foundry Strength Block'`);
+  if(!plan)return;
+  const today=DateTime.fromISO(process.env.IRON_CLOCK||new Date().toISOString(),{zone:plan.timezone});
+  const due=today.plus({days:1}).toISODate();
+  const title="Foundry Group Strength";
+  if((await client.query("select 1 from group_workouts where club=$1 and title=$2 and due>=$3",[plan.club,title,today.toISODate()])).rowCount)return;
+  const {rows:[group]}=await client.query("insert into group_workouts(club,host,title,due,workout) values($1,$2,$3,$4,$5) returning id",
+    [plan.club,plan.author,title,due,{kind:"plan",id:plan.id,name:plan.title,exercises:plan.exercises,units:plan.input_units}]);
+  const {rows:attendees}=await client.query(`select a.id,a.email,a.units from athletes a join memberships m on m.athlete=a.id
+    where m.club=$1 and m.status='active' and a.email in ('alex@iron.example','bea@iron.example')`,[plan.club]);
+  for(const a of attendees){
+    const metric=a.units==="metric",step=metric?2.5:5,max=a.email==="alex@iron.example"?275:225,conversion=metric?0.45359237:1;
+    const exercises=plan.exercises.map(row=>({...row,load:row.fraction?Math.round(max*conversion*row.fraction/step)*step:
+      row.load===undefined?undefined:row.load*conversion,...(row.fraction?{source:"Demo estimated max"}:{})}));
+    await client.query("insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,true)",[group.id,plan.club,a.id]);
+    await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,group_workout)
+      values($1,$2,$3,$4,$4,$5,$6,$7)`,[plan.club,a.id,title,due,{units:a.units,exercises},today.toJSDate(),group.id]);
+  }
+  console.log("Seeded Foundry Group Strength with Alex and Bea.");
+}
 export async function seed(client){
-  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);await seedTraditions(client);await seedTeamChallenge(client);await seedCoaching(client);console.log("Demo fixtures already exist.");return;}
+  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);await seedTraditions(client);await seedTeamChallenge(client);await seedCoaching(client);await seedGroupWorkout(client);console.log("Demo fixtures already exist.");return;}
   const q=(s,args)=>client.query(s,args);
   const first=async(s,args)=>(await q(s,args)).rows[0];
   const members=[];
@@ -160,4 +183,5 @@ export async function seed(client){
   await seedTraditions(client);
   await seedTeamChallenge(client);
   await seedCoaching(client);
+  await seedGroupWorkout(client);
 }

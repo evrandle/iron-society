@@ -63,7 +63,10 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     let mode=input.units;
     let name=input.title;
     if(input.occurrence) {
-      const {rows:[plan]}=await client.query("select * from occurrences where id=$1 and club=$2 and athlete=$3 and status='scheduled'",[input.occurrence,c.id,c.athlete]);
+      const {rows:[plan]}=await client.query(`select o.* from occurrences o where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status='scheduled'
+        and (o.group_workout is null or exists(select 1 from group_workouts g join group_rsvps r on r.group_workout=g.id
+          join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
+          where g.id=o.group_workout and g.workout is not null and r.athlete=o.athlete and r.attending))`,[input.occurrence,c.id,c.athlete]);
       if(!plan) throw new Problem(404,"Planned workout not found.");
       if((await client.query("select 1 from workouts where occurrence=$1 and status<>'discarded'",[input.occurrence])).rowCount) throw new Problem(409,"This occurrence already has a workout.");
       rows=plan.prescription.exercises;
@@ -138,6 +141,9 @@ export async function discardWorkout(c:ClubContext,id:string) {
     await client.query("delete from observations where workout=$1",[id]);
     await client.query("delete from feed_events where workout=$1",[id]);
     await client.query("update workouts set status='discarded',visibility='private',draft='{}',note='',volume_g=0,distance_mm=0,version=version+1 where id=$1",[id]);
+    if(row.occurrence)await client.query(`update occurrences o set status='superseded',superseded_at=$2,version=version+1
+      from group_workouts g where o.id=$1 and g.id=o.group_workout and (g.workout is null or not exists(
+        select 1 from group_rsvps r where r.group_workout=g.id and r.athlete=o.athlete and r.attending))`,[row.occurrence,now()]);
     await client.query("insert into outbox(club,source,kind,dedupe_key) values($1,$2,'discard',$3)",[c.id,id,`${id}:${row.version+1}`]);
   });
 }

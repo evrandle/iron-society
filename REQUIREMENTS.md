@@ -30,6 +30,7 @@
 |---|---|
 | M1.1 | Separate authenticated clients verify invite preview, idempotent same-user accept, rejected token reuse by another user, expiry and revocation, and removed-member deep-link API denial. |
 | M1.2 | 275 / 225 lb estimates produce 205 / 170 lb for the same 4×5 plan. A personal move preserves the original date and the other member’s schedule. Publishing v2 preserves v1 prescriptions; opting in preserves a rescheduled occurrence. |
+| §3B group workouts | A meetup can attach a template or a published plan session. Each RSVP creates at most one personal, scaled occurrence. Un-RSVPing hides unstarted occurrences and preserves started or completed logs. Attendees log independently; only club-visible results appear in a single grouped feed post. |
 | M1.3 | 225 × 5 × 3 plus warm-up yields 3,375 lb volume and a 262.5 lb estimate; no tested single. |
 | M1.4 | Browser goes offline, checks two sets, reloads offline, queues Finish and reconnects. Identical retries produce one workout, one feed event and one observation. |
 | M1.5 | A friend claps for a PR; a correction restores the previous club record. Switching to private removes the workout, observation, record and volume from that friend's authorized dashboard response, including inputs to the chart. |
