@@ -406,13 +406,16 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await page.getByRole("button",{name:"Start quick workout"}).click();
   await expect(page.getByText("Offline logging ready")).toBeVisible();
   const context=page.context();
-  await context.setOffline(true);
   await page.getByRole("button",{name:"Add lift"}).click();
+  const draftSaved=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/draft"&&response.ok());
   await page.getByLabel("Load (lb)").fill("225");
+  await draftSaved;
   await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel("Load (lb)")).toHaveValue("225");
   await expect(page.getByText("ELAPSED TIME",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("Offline logging ready")).toBeVisible();
+  await context.setOffline(true);
   await page.getByRole("button",{name:"Start",exact:true}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
   await page.getByRole("button",{name:"Details for set 1",exact:true}).click();
