@@ -2,7 +2,7 @@ import { expect,test,type APIRequestContext,type APIResponse } from "@playwright
 import { randomUUID } from "node:crypto";
 import { DateTime } from "luxon";
 import pg from "pg";
-import type { AskView } from "../lib/server/coaching";
+import type { AskView,CoachingView } from "../lib/server/coaching";
 import type { Bootstrap,Dashboard } from "../lib/view";
 
 async function read<T>(pending:Promise<APIResponse>){
@@ -63,5 +63,20 @@ test("Friday adherence credits a Thursday workout rescheduled and completed on F
     const fridayAnswer=await read<AskView>(post("coaching-ask",{kind:"friday",from:friday,to:friday}));
     expect(fridayAnswer.rows).toMatchObject([{name:friday,value:1,workout:workout.id}]);
     expect((await read<AskView>(post("coaching-ask",{kind:"friday",from:thursday,to:thursday}))).rows).toEqual([]);
+  }finally{await db.end();}
+});
+
+test("old bulletins skip ended events when displaying the next event",async({request})=>{
+  const {club,athlete,today,get,post}=await clubFor(request);
+  const day=DateTime.fromISO(today,{zone:"UTC"}),week=day.startOf("week").minus({weeks:3}).toISODate()!;
+  const ended=day.minus({weeks:1}).toISODate()!,next=day.plus({days:2}).toISODate()!;
+  const db=new pg.Client({connectionString:database});
+  await db.connect();
+  try{
+    await db.query(`insert into club_events(club,author,name,kind,starts,ends,rules) values
+      ($1,$2,'Already finished','challenge',$3,$3,'{}'),
+      ($1,$2,'Next club event','challenge',$4,$4,'{}')`,[club,athlete,ended,next]);
+    await read(post("coaching-publish",{week}));
+    expect((await read<CoachingView>(get(`coaching?week=${week}`))).bulletin?.upcoming).toEqual({name:"Next club event",date:next});
   }finally{await db.end();}
 });
