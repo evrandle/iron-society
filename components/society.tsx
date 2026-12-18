@@ -45,7 +45,8 @@ export default function Society(){
     return()=>{active=false;};
   },[actorId,workoutId,offline]);
   const sessionRoute=workoutRoute?.id===workoutId?workoutRoute:null;
-  const currentClub=boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
+  const homeClub=path.match(/^\/home\/club\/([\w-]+)$/)?.[1];
+  const currentClub=boot?.clubs.find(item=>item.id===(homeClub??clubId))??boot?.clubs[0];
   const club=sessionRoute?.club??currentClub;
   const scope=club?.id;
   const data=snapshot?.scope===scope?snapshot?.data??null:null;
@@ -87,7 +88,7 @@ export default function Society(){
   const profile=boot?.actor??cached?.profile;
   if(!boot&&cached&&workoutId&&profile) return <main className="offline-shell"><WorkoutEditor key={workoutId} id={workoutId} club={cached.club} profile={profile} latest={{}} refresh={async()=>{await reloadBoot();}} today={cached.workout.local_date} initial={cached}/></main>;
   if(!boot) return <main className="auth"><State title={error?"Could not reach the clubhouse":"Opening the clubhouse…"}>{error&&<button className="button" onClick={()=>window.location.reload()}>Try again</button>}</State></main>;
-  if(invite) return <Gate><Invite token={invite} boot={boot} signedIn={reloadBoot} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});setClubId(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
+  if(invite) return <Gate><Invite token={invite} boot={boot} signedIn={reloadBoot} selectClub={setClubId} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});setClubId(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
   if(!profile) return <Gate><SignIn boot={boot} signedIn={reloadBoot}/></Gate>;
   const canDelete=!boot.demoAthletes.some(account=>account.email===profile.email);
   if(!profile.onboarded) return <Gate><h1>Make yourself at home.</h1><p>Tell your club what to call you. Sensitive training details stay private.</p><Settings profile={profile} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined}/></Gate>;
@@ -135,10 +136,18 @@ function SignIn({boot,signedIn}:{boot:Bootstrap;signedIn:()=>Promise<unknown>}){
     {boot.demo&&<div className="demo-picker"><span className="eyebrow">DEMO MODE · FICTIONAL ACCOUNTS</span><div>{boot.demoAthletes.map(athlete=><button className="button" key={athlete.email} disabled={busy} onClick={()=>void demo(athlete.email)}>{athlete.name}</button>)}</div></div>}
     {!boot.demo&&!boot.sandbox&&<State title="Sign-in unavailable"><p>Ask your club owner to enable email delivery.</p></State>}{error&&<p role="alert" className="error">{error}</p>}</>;
 }
-function Invite({token,boot,signedIn,accept}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;accept:()=>Promise<void>}) {
-  const [event,setEvent]=useState<{name:string;expires_at:string}|null|undefined>(undefined),[error,setError]=useState("");
-  useEffect(()=>{api<{name:string;expires_at:string}|null>("invite",undefined,undefined,{token}).then(setEvent).catch(e=>setError(e.message));},[token]);
-  return <><div className="eyebrow">CLUB INVITATION</div><h1>{event?.name??"Your invitation"}</h1>{event?<p>You&apos;ve been invited to join this private athletic club.</p>:<p>{event===undefined?"Checking the invitation…":"This invitation is unavailable or has already been used."}</p>}
-    {boot.actor?<Form label="Accept invitation" submit={accept}/>:event&&<SignIn boot={boot} signedIn={signedIn}/>}
+type InvitePreview={name:string;expires_at:string;memberClub:string|null};
+function Invite({token,boot,signedIn,accept,selectClub}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;accept:()=>Promise<void>;selectClub:(id:string)=>void}) {
+  const [event,setEvent]=useState<InvitePreview|null|undefined>(undefined),[error,setError]=useState("");
+  const actorId=boot.actor?.id;
+  useEffect(()=>{
+    let active=true;
+    api<InvitePreview|null>("invite",undefined,undefined,{token}).then(result=>{if(active)setEvent(result);}).catch(e=>{if(active)setError(e.message);});
+    return()=>{active=false;};
+  },[token,actorId]);
+  return <><div className="eyebrow">CLUB INVITATION</div><h1>{event?.name??"Your invitation"}</h1>{event?.memberClub?<p>You&apos;re already a member.</p>:
+    event?<p>You&apos;ve been invited to join this private athletic club.</p>:<p>{event===undefined?"Checking the invitation…":"This invitation is unavailable or has already been used."}</p>}
+    {event?.memberClub?<Link className="button button-primary" href={`/home/club/${event.memberClub}`} onNavigate={()=>selectClub(event.memberClub!)}>Go to the club</Link>:
+      boot.actor?event&&<Form label="Accept invitation" submit={accept}/>:<SignIn boot={boot} signedIn={signedIn}/>}
     {error&&<p role="alert" className="error">{error}</p>}</>;
 }

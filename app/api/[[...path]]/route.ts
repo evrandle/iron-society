@@ -30,7 +30,7 @@ async function run(request:NextRequest) {
       if(!request.headers.get("content-type")?.startsWith("application/json")) throw new Problem(415,"JSON is required.");
     }
     const body=post ? await request.json().catch(()=>{throw new Problem(400,"Invalid JSON.");}) : null;
-    if(!post && action==="invite") return reply(await previewInvite(inviteToken.parse(query.get("token"))));
+    if(!post && action==="invite") return reply(await previewInvite(inviteToken.parse(query.get("token")),(await viewer(session))?.id));
     if(post && ["request-code","verify","demo-login"].includes(action)) {
       const address=email.parse(body?.email);
       await throttle(`auth:${request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim()??"local"}`,80,900000);

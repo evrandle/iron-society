@@ -31,6 +31,8 @@ Sign-in by email code also works locally in sandbox mode. Enter an email, then r
 
 For the offline path, begin a workout while online on a secure origin, wait for **Offline logging ready**, then disconnect. Complete sets and reload the same URL. Confirm Finish offline and reconnect to sync it. Use conflict controls to select your local draft or the latest server version if another device saved in the meantime.
 
+Use a production build to verify offline reload: run `npm run build && npm run start -- --port 3100`, then try the flow at `http://localhost:3100`. Under `next dev`, reloading offline can stall on “Opening the clubhouse…” because the development shell and assets are not a stable offline build.
+
 In **Train → History**, download the CSV template to import historical strength or cardio. Map the columns, check the error and duplicate preview, then confirm. Imports start private. Only exact repeats of earlier imports are recognized as duplicates; review suspected matches to manually entered workouts before importing.
 
 ## Checks and data

@@ -33,10 +33,12 @@ export async function createClub(athlete: string,input:z.infer<typeof clubInput>
     return club;
   });
 }
-export async function previewInvite(raw:string) {
-  const {rows:[invite]}=await db.query(
-    `select c.name,i.expires_at from invites i join clubs c on c.id=i.club
-     where i.digest=$1 and i.revoked_at is null and i.accepted_by is null and i.expires_at>$2`,[digest(raw),now()]);
+export async function previewInvite(raw:string,athlete?:string) {
+  const {rows:[invite]}=await db.query<{name:string;expires_at:string;memberClub:string|null}>(
+    `select c.name,i.expires_at,case when m.athlete is not null then c.id end "memberClub"
+     from invites i join clubs c on c.id=i.club
+     left join memberships m on m.club=i.club and m.athlete=i.accepted_by and m.athlete=$3 and m.status='active'
+     where i.digest=$1 and (m.athlete is not null or (i.revoked_at is null and i.accepted_by is null and i.expires_at>$2))`,[digest(raw),now(),athlete??null]);
   return invite??null;
 }
 export async function createInvite(context:ClubContext,recipient?:string) {

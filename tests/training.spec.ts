@@ -27,8 +27,9 @@ async function invite(caller:APIRequestContext,club:string){
 }
 const accept=(caller:APIRequestContext,token:string)=>caller.post("/api/accept-invite",{data:{token}});
 const clock=new Date().toISOString();
-test("M1.1: invitation preview, single use, expiry, revocation and saved links",async({playwright,baseURL})=>{
-  const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));
+test("M1.1: invitation preview, single use, expiry, revocation and saved links",async({page,playwright,baseURL})=>{
+  const [owner,outsider]=await Promise.all([1,2].map(()=>playwright.request.newContext({baseURL})));
+  const member=page.request;
   const [a,b]=await Promise.all([auth(owner,alex),auth(member,bea),auth(outsider,eli)]);
   const club=await newClub(owner);
   expect((await outsider.get(`/api/dashboard?club=${club}`)).status()).toBe(403);
@@ -37,6 +38,12 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   expect((await ok<{id:string}>(accept(member,join.token))).id).toBe(club);
   expect((await ok<{id:string}>(accept(member,join.token))).id).toBe(club);
   expect((await accept(outsider,join.token)).status()).toBe(410);
+  expect(await ok(outsider.get(`/api/invite?token=${join.token}`))).toBeNull();
+  await page.goto(join.path);
+  await expect(page.getByText("You're already a member.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Accept invitation",exact:true})).toHaveCount(0);
+  await page.getByRole("link",{name:"Go to the club",exact:true}).click();
+  await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
   const revoked=await invite(owner,club);
   await ok(mutation(owner,"revoke-invite",club,{id:revoked.id}));
   expect((await accept(outsider,revoked.token)).status()).toBe(410);
@@ -47,6 +54,7 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   expect((await accept(outsider,expired.token)).status()).toBe(410);
   const started=await ok<{id:string}>(mutation(member,"start",club,{title:"Member's saved workout",units:"imperial",operation:randomUUID()}));
   await ok(mutation(owner,"member",club,{athlete:b.actor!.id,operation:"remove"}));
+  expect(await ok(member.get(`/api/invite?token=${join.token}`))).toBeNull();
   expect((await member.get(`/api/workout?club=${club}&id=${started.id}`)).status()).toBe(403);
   expect((await member.get(`/api/workout-club?id=${started.id}`)).status()).toBe(403);
   expect((await state(owner,club)).members.map(m=>m.id)).toEqual([a.actor!.id]);
