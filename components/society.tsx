@@ -21,6 +21,7 @@ export default function Society(){
   const [error,setError]=useState<Error|null>(null),[startWeek,setWeek]=useState(""),[more,setMore]=useState(false),[offline,setOffline]=useState(false);
   const [cached,setCached]=useState<LocalWorkout|null>(null);
   const [workoutRoute,setWorkoutRoute]=useState<{id:string;club?:Club;error?:string}|null>(null);
+  const [retrying,setRetrying]=useState(false);
   const latestRequest=useRef(0);
   const reloadBoot=useCallback(async()=>{
     const next=await api<Bootstrap>("bootstrap");
@@ -42,7 +43,11 @@ export default function Society(){
       }
       if(live) setError(e);
     });
-    const update=()=>setOffline(!navigator.onLine);
+    const update=()=>{
+      const nextOffline=!navigator.onLine;
+      setOffline(nextOffline);
+      if(!nextOffline) void reloadBoot().then(()=>{if(live)setError(null);}).catch(e=>{if(live)setError(e);});
+    };
     window.addEventListener("online",update);window.addEventListener("offline",update);
     return()=>{live=false;window.removeEventListener("online",update);window.removeEventListener("offline",update);};
   },[reloadBoot]);
@@ -83,8 +88,10 @@ export default function Society(){
     const load=()=>{if(navigator.onLine)refresh().catch(e=>{if(active)setError(e);});};
     load();
     const interval=setInterval(load,8000);
-    return()=>{active=false;clearInterval(interval);};
+    window.addEventListener("online",load);
+    return()=>{active=false;clearInterval(interval);window.removeEventListener("online",load);};
   },[refresh,scope]);
+  async function retry(){setRetrying(true);try{await refresh();}catch(e){setError(e as Error);}finally{setRetrying(false);}}
   const action:Action=async(name,body)=>{const result=await api(name,scope,body);if(name!=="leave")void refresh().catch(setError);return result as never;};
   function selectClub(id:string){
     if(!id)sessionStorage.removeItem("iron-club");
@@ -110,6 +117,7 @@ export default function Society(){
   }
   const profile=boot?.actor??cached?.profile;
   if(!boot&&cached&&workoutId&&profile) return <main className="offline-shell"><WorkoutEditor key={workoutId} id={workoutId} club={cached.club} profile={profile} latest={{}} refresh={async()=>{await reloadBoot();}} today={cached.workout.local_date} initial={cached}/></main>;
+  if(!boot&&offline) return <main className="auth"><State title="You're offline"><p>Reconnect to browse the clubhouse.</p>{cached&&<Link href={`/train/session/${cached.workout.id}`} className="button button-primary">Return to active workout</Link>}<button className="button" onClick={()=>window.location.reload()}>Try again</button></State></main>;
   if(!boot) return <main className="auth"><State title={error?"Could not reach the clubhouse":"Opening the clubhouse…"}>{error&&<button className="button" onClick={()=>window.location.reload()}>Try again</button>}</State></main>;
   if(invite!==undefined) return <Gate><Invite key={invite} token={invite} boot={boot} signedIn={reloadBoot} switchAccount={()=>signOut(path)} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});selectClub(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
   if(!profile) return <Gate><SignIn boot={boot} signedIn={reloadBoot}/></Gate>;
@@ -118,6 +126,8 @@ export default function Society(){
   if(!club&&workoutId) return <Gate><State title={sessionRoute?.error?"Workout unavailable":"Opening your workout…"}>{sessionRoute?.error&&<><p>{sessionRoute.error}</p><Link href="/home" className="button">Back to Iron Society</Link></>}</State></Gate>;
   if(!club) return <Gate><Header kicker="MEMBER SETUP" title="Start a club." description="Create a private space, or open an invitation link from a friend."/><Form label="Create my club" submit={async data=>{const result=await api<{id:string}>("create-club",undefined,{name:value(data,"name"),timezone:profile.timezone});selectClub(result.id);await reloadBoot();}}><label>Club name<input name="name" required maxLength={70}/></label></Form><Form label="Sign out" submit={()=>signOut()}/></Gate>;
   const running=data?.running;
+  const staleProgress=selected==="progress"&&data&&error&&!(error instanceof APIError&&[401,403,404].includes(error.status));
+  const retryButton=<button className="button" disabled={retrying} onClick={()=>void retry()}>{retrying?"Retrying…":"Try again"}</button>;
   const activeHref=running?`/train/session/${running.id}`:"/train";
   return <div className="layout">
     <aside className="sidebar">
@@ -134,11 +144,11 @@ export default function Society(){
         {running&&selected!=="home"&&!workoutId&&<p className="running-banner"><span><Icon name="clock" size={17}/>Workout in progress</span><Link href={activeHref}>Resume workout <Icon name="arrow" size={16}/></Link></p>}
         {workoutId?sessionRoute?.error?<State title="Workout unavailable"><p>{sessionRoute.error}</p><Link href="/train" className="button">Back to Train</Link></State>:
          !sessionRoute&&!offline?<State title="Opening your workout…"/>:<WorkoutEditor key={`${club.id}:${workoutId}`} id={workoutId} club={club} profile={profile} latest={data?.latest??{}} refresh={refresh} today={data?.today??DateTime.now().toISODate()!}/>:
-         error?<State title={error instanceof APIError&&error.status===403?"Access denied":"Could not load the clubhouse"}><p>{error.message}</p><button className="button" onClick={()=>refresh().catch(setError)}>Try again</button><button className="button" onClick={()=>void reloadBoot().then(()=>{setError(null);navigate("/home");}).catch(setError)}>Refresh memberships</button></State>:
-         !data?<State title="Opening the clubhouse…"><p>Loading real training data.</p></State>:
+         error&&!staleProgress?<State title={error instanceof APIError&&error.status===403?"Access denied":selected==="progress"?"Could not load Progress":"Could not load the clubhouse"}><p>{error.message}</p><div className="actions">{retryButton}<button className="button" onClick={()=>void reloadBoot().then(()=>{setError(null);navigate("/home");}).catch(setError)}>Refresh memberships</button></div></State>:
+         !data?<State title={selected==="progress"?"Loading Progress…":"Opening the clubhouse…"}><p>Loading training data.</p></State>:
          selected==="train"?<Train key={club.id} club={club.id} data={data} profile={profile} action={action} start={start}/>:
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
-         selected==="progress"?<Progress data={data} profile={profile} action={action}/>:
+         selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
          selected==="club"?<Clubhouse key={club.id} data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
          selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
          selected==="compete"?<><Header kicker="CLUB RECORDS" title="Compete" description="Shared personal bests, ranked within your club."/><Clubhouse data={data} profile={profile} club={club} action={action} recordsOnly/></>:
@@ -146,7 +156,7 @@ export default function Society(){
       </main>
       {offline&&<aside className="offline-flag">Offline · Workout drafts are kept on this device</aside>}
     </div>
-    {more&&<div className="more-menu">{links.slice(4).map(([url,label])=><Link key={url} href={`/${url}`} active={selected===url} onNavigate={()=>setMore(false)}><Icon name={url}/>{label}</Link>)}{boot.clubs.length>1&&<label>Switch club<select value={club.id} onChange={e=>switchClub(e.target.value)}>{boot.clubs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</div>}
+    {more&&<nav className="more-menu" aria-label="More pages">{links.slice(4).map(([url,label])=><Link key={url} href={`/${url}`} active={selected===url} onNavigate={()=>setMore(false)}><Icon name={url}/>{label}</Link>)}{boot.clubs.length>1&&<label>Switch club<select value={club.id} onChange={e=>switchClub(e.target.value)}>{boot.clubs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</nav>}
     <nav className="bottomnav" aria-label="Mobile navigation">{links.slice(0,4).map(([url,label])=><Link key={url} active={selected===url} href={`/${url}`}><Icon name={url}/>{label}</Link>)}<button aria-expanded={more} onClick={()=>setMore(!more)}><Icon name={more?"close":"more"}/>More</button></nav>
   </div>;
 }

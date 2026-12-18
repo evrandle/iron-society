@@ -88,11 +88,14 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   const original=enrolled[0][0],memberToday=enrolled[1][0];
   await ok(mutation(owner,"move",club,{id:original.id,version:1,due:enrolled[0][1].due,allowOverlap:true}));
   const [o,m]=await Promise.all([state(owner,club),state(member,club)]);
+  const repeatedV2=await ok<{id:string}>(mutation(owner,"publish",club,{...input,title:"Top set and back-offs",plan:o.plans.find(p=>p.id===repeated.id)!.plan,expectedVersion:1,exercises:[exercises[0],{...exercises[0],reps:9}]}));
+  const [preserved]=await ok<Schedule>(mutation(owner,"join-plan",club,{id:repeatedV2.id,replaceFuture:true}));
+  expect(preserved.prescription.exercises.map(row=>row.load)).toEqual([230,175]);
   expect(o.occurrences.find(x=>x.id===original.id)?.original_due).toBe(today);
   expect(o.occurrences.find(x=>x.id===original.id)?.due).toBe(enrolled[0][1].due);
   expect(m.occurrences.find(x=>x.id===memberToday.id)?.due).toBe(today);
   expect(m.occurrences.find(x=>x.id===original.id)?.prescription).toBeNull();
-  const updated=await ok<{version:number}>(mutation(owner,"publish",club,{...input,plan:o.plans.find(p=>p.id===version.id)!.plan,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
+  const updated=await ok<{id:string;version:number}>(mutation(owner,"publish",club,{...input,plan:o.plans.find(p=>p.id===version.id)!.plan,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
   expect(updated.version).toBe(2);
   expect((await state(owner,club)).occurrences.find(x=>x.id===original.id)?.prescription?.exercises[0].reps).toBe(5);
   const started=await ok<{id:string}>(mutation(member,"start",club,{occurrence:memberToday.id,title:"Shared 4×5",units:"imperial",operation:randomUUID()}));
@@ -128,12 +131,38 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   await ok(mutation(member,"test",club,{value:425,metric:"mile",units:"imperial",date:today,visibility:"club"}));
   await ok(mutation(member,"goal",club,{title:"Six-thirty mile",metric:"mile",units:"imperial",baseline:465,target:390,baseline_on:today,deadline:null,visibility:"club",horizon:"annual"}));
   expect((await state(member,club)).goals.find(x=>x.title==="Six-thirty mile")?.progress).toBeCloseTo(.533333);
-  const newer=privateState.plans.find(x=>x.version===2)!;
+  const newer=privateState.plans.find(x=>x.id===updated.id)!;
   expect((await mutation(owner,"join-plan",club,{id:newer.id})).status()).toBe(409);
   await ok(mutation(owner,"join-plan",club,{id:newer.id,replaceFuture:true}));
   expect((await state(owner,club)).occurrences.find(x=>x.id===original.id)?.prescription?.exercises[0].reps).toBe(5);
   expect((await state(owner,club)).occurrences.some(x=>x.mine&&x.prescription?.exercises[0].reps===6)).toBe(true);
   expect((await state(member,club)).occurrences.filter(x=>x.mine).every(x=>x.prescription?.exercises[0].reps===5)).toBe(true);
+});
+test("a carried-over metric load stays loggable after switching to pounds",async({playwright,baseURL})=>{
+  const owner=await playwright.request.newContext({baseURL});
+  const {actor}=await auth(owner,alex);
+  const updateUnits=(units:Draft["units"])=>ok(owner.post("/api/profile",{data:{...actor!,units}}));
+  try {
+    const club=await newClub(owner);
+    const today=(await state(owner,club)).today;
+    const input={title:"Heavy test",start:today,weeks:1,weekdays:[1,2,3,4,5,6,7],
+      exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:1,rest:90}]};
+    await updateUnits("metric");
+    const v1=await ok<{id:string}>(mutation(owner,"publish",club,input));
+    await ok(mutation(owner,"join-plan",club,{id:v1.id,overrides:{"0":1000}}));
+    const plan=(await state(owner,club)).plans.find(x=>x.id===v1.id)!.plan;
+    await updateUnits("imperial");
+    const v2=await ok<{id:string}>(mutation(owner,"publish",club,{...input,plan,expectedVersion:1}));
+    const [occurrence]=await ok<{id:string}[]>(mutation(owner,"join-plan",club,{id:v2.id,replaceFuture:true}));
+    const started=await ok<{id:string}>(mutation(owner,"start",club,{occurrence:occurrence.id,title:input.title,units:"imperial",operation:randomUUID()}));
+    const fresh=await workout(owner,club,started.id);
+    expect(fresh.draft.rows.map(row=>row.load)).toEqual([2000]);
+    await ok(mutation(owner,"finish",club,{id:fresh.id,version:fresh.version,operation:randomUUID(),visibility:"private",
+      draft:{...fresh.draft,rows:fresh.draft.rows.map(row=>({...row,done:true}))}}));
+  } finally {
+    await updateUnits(actor!.units);
+    await owner.dispose();
+  }
 });
 test("scheduled team RSVP, privacy-safe CSV import, and account deletion",async({playwright,baseURL})=>{
   const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));
@@ -304,4 +333,57 @@ test("Train loads older private imports without duplicates or crossing athlete s
   await page.locator(".list-row").filter({hasText:"Oldest effort"}).getByRole("link",{name:"View",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Oldest effort",exact:true})).toBeVisible();
   await other.dispose();
+});
+
+test("live workout logging: blank inputs, paused rest timer, offline reconnect, edit and delete",async({page})=>{
+  const apiErrors:string[]=[];
+  page.on("response",res=>{if(res.url().includes("/api/")&&res.status()>=400)apiErrors.push(`${res.status()} ${res.url()}`);});
+  await page.goto("/home");
+  await page.getByRole("button",{name:"Frankie Jones"}).click();
+  await expect(page.getByRole("heading",{name:"Welcome back, Frankie."})).toBeVisible();
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Train",exact:true}).click();
+  await page.getByRole("button",{name:"Quick log"}).click();
+  await page.getByLabel("Workout name").fill(`Logging audit ${clock}`);
+  await page.getByRole("button",{name:"Start quick workout"}).click();
+  await expect(page.getByText("Offline logging ready")).toBeVisible();
+  await page.getByRole("button",{name:"Add lift"}).click();
+  await page.getByLabel("Load (lb)").fill("");
+  await page.waitForTimeout(800);
+  expect(apiErrors).toEqual([]);
+  await expect(page.locator(".workout-footer")).not.toContainText("NaN");
+  await page.getByLabel("Load (lb)").fill("205");
+  await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+  await page.getByRole("button",{name:"Pause"}).click();
+  const restAtPause=await page.locator(".workout-strip strong").nth(2).textContent();
+  await page.waitForTimeout(1600);
+  expect(await page.locator(".workout-strip strong").nth(2).textContent()).toBe(restAtPause);
+  await page.getByRole("button",{name:"Resume"}).click();
+  await expect(page.getByRole("button",{name:"Pause"})).toBeVisible();
+  await expect(page.getByText("Offline logging ready",{exact:true})).toBeVisible();
+  const context=page.context();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByRole("navigation",{name:"Primary",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Add cardio"}).click();
+  await page.getByLabel("Distance (mi)").fill("2.5");
+  await page.getByLabel("Time (sec)").fill("1200");
+  await page.getByLabel("Private notes").fill("Felt solid");
+  await page.getByRole("button",{name:"Complete set 2",exact:true}).click();
+  await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm Finish"}).click();
+  await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+  await expect(page.getByText("Felt solid")).toBeVisible();
+  await page.getByRole("button",{name:"Edit workout"}).click();
+  await page.getByLabel("Workout title").fill(`Logging audit edited ${clock}`);
+  await page.getByLabel("Workout visibility").selectOption("private");
+  await page.getByRole("button",{name:"Save changes"}).click();
+  await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+  await expect(page.locator("h1")).toHaveText(`Logging audit edited ${clock}`);
+  await page.getByRole("button",{name:"Edit workout"}).click();
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Delete workout"}).click();
+  await page.waitForURL("**/train");
+  expect(apiErrors).toEqual([]);
 });

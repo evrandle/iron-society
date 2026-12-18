@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DateTime } from "luxon";
 import { navigate } from "@/lib/client";
 
@@ -14,10 +14,18 @@ export function Link({href,children,className,active,onNavigate}:{href:string;ch
 export function Header({kicker,title,description,action}:{kicker:string;title:string;description:string;action?:ReactNode}) {
   return <header className="pagehead"><div><div className="eyebrow">{kicker}</div><h1>{title}</h1><p>{description}</p></div>{action}</header>;
 }
+export function useRevealHeading(){
+  const heading=useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{
+    heading.current?.focus({preventScroll:true});
+    heading.current?.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  },[]);
+  return heading;
+}
 export function Empty({children}:{children:ReactNode}){return <div className="empty">{children}</div>;}
 export function State({title,children}:{title:string;children?:ReactNode}){return <section className="card state" role="status"><h2>{title}</h2>{children}</section>;}
-export function NumberField({label,value,onChange,step=1,min=0}:{label:string;value:number;onChange:(value:number)=>void;step?:number;min?:number}) {
-  return <label>{label}<input type="number" value={Number.isNaN(value)?"":value} min={min} step={step} onChange={e=>onChange(e.target.value===""?NaN:Number(e.target.value))}/></label>;
+export function NumberField({label,value,onChange,step=1,min=0,max}:{label:string;value:number;onChange:(value:number)=>void;step?:number;min?:number;max?:number}) {
+  return <label>{label}<input type="number" value={Number.isNaN(value)?"":value} min={min} max={max} step={step} onChange={e=>onChange(e.target.value===""?NaN:Number(e.target.value))}/></label>;
 }
 export function Form({children,submit,label="Save",className,success}:{children?:ReactNode;submit:(data:FormData)=>Promise<unknown>;label?:string;className?:string;success?:string}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false);

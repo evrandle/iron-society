@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
 import { api } from "@/lib/client";
-import { defaultExercises,exerciseUnits,type Exercise } from "@/lib/training";
+import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,planLifts,type Exercise } from "@/lib/training";
 import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
-import { dayLabel,Empty,Form,Header,Icon,Link,value } from "./common";
+import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
 import CsvImport from "./csv-import";
 
 type Props={data:Dashboard;club:string;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
@@ -22,12 +22,19 @@ export function Train({data,club,profile,action,start}:Props){
     <section className="card card-pad"><h2>Club plans</h2>{data.plans.length?data.plans.map(plan=>{
       const latest=Math.max(...data.plans.filter(row=>row.plan===plan.plan).map(row=>row.version));
       const prior=data.plans.filter(row=>row.plan===plan.plan&&row.version<plan.version&&row.joined).sort((a,b)=>b.version-a.version)[0];
+      const loads=planLifts(plan.exercises).map(({index,name,key})=>{
+        const grams=prior?.load_overrides_g[key];
+        return {index,name,initial:typeof grams==="number"?String(personalLoadInUnits(grams,profile.units)):""};
+      });
       return <details className="list-row plan-row" key={plan.id}><summary><strong>{plan.title} · v{plan.version}</strong><small>{plan.weeks} weeks · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")} {plan.joined?" · Joined":""}</small></summary><p>Starts {dayLabel(plan.starts_on)}. Publishing a new version never updates earlier occurrences automatically.</p>
       {plan.exercises.map((row,i)=><div className="plan-exercise" key={i}>{row.name} · {row.kind==="cardio"?`${row.sets} segment(s)`:`${row.sets} × ${row.reps}${row.repsMax?`–${row.repsMax}`:""}`}{row.fraction?` · ${row.fraction*100}% of estimated max`:""}</div>)}
       <div className="actions"><button className="button" aria-pressed={plan.my_vote===true} onClick={()=>void action("vote-plan",{id:plan.id,support:true}).catch(e=>setError(e.message))}>Vote for ({plan.votes_for})</button><button className="button" aria-pressed={plan.my_vote===false} onClick={()=>void action("vote-plan",{id:plan.id,support:false}).catch(e=>setError(e.message))}>Vote against ({plan.votes_against})</button></div>
-      {!plan.joined&&plan.version===latest&&<Form label={prior?`Switch to v${plan.version}`:`Join v${plan.version}`} submit={d=>action("join-plan",{id:plan.id,replaceFuture:d.has("replace"),overrides:Object.fromEntries(plan.exercises.flatMap((row,i)=>row.kind==="strength"&&value(d,String(i))!==""?[[String(i),Number(value(d,String(i)))]]:[]))})}>
+      {!plan.joined&&plan.version===latest&&<Form label={prior?`Switch to v${plan.version}`:`Join v${plan.version}`} submit={d=>action("join-plan",{id:plan.id,replaceFuture:d.has("replace"),overrides:Object.fromEntries(loads.flatMap(({index,initial})=>{
+        const input=value(d,String(index));
+        return input===initial?[]:[[index,input===""?null:Number(input)]];
+      }))})}>
        {prior&&<><PlanDiff before={prior} after={plan} formatUnits={profile.units}/><label className="checkline"><input type="checkbox" name="replace" required/>Replace my unmodified future sessions; keep completed and rescheduled sessions</label></>}
-       <details><summary>Set personal loads</summary>{plan.exercises.map((row,i)=>row.kind==="strength"&&<label key={i}>{i+1}. {row.name} ({profile.units==="metric"?"kg":"lb"})<input name={String(i)} type="number" min="0" step="any"/></label>)}</details></Form>}
+       {loads.length>0&&<details><summary>Set personal loads</summary>{prior&&<p>Existing personal loads are carried forward. Clear a field to use the plan’s load instead.</p>}{loads.map(({index,name,initial})=><label key={index}>{index+1}. {name} ({profile.units==="metric"?"kg":"lb"})<input name={String(index)} type="number" min="0" step="any" defaultValue={initial}/></label>)}</details>}</Form>}
       {plan.author===profile.id&&plan.version===latest&&<button className="button" onClick={()=>setForm({kind:"plan",plan})}>Create next version</button>}
     </details>}):<Empty>No published plans yet.</Empty>}</section></>}
     {tab==="quick"&&<section className="card card-pad"><h2>Log a workout</h2><p>Start an empty session and add strength sets or cardio segments. Use a past date to log historical training.</p>
@@ -62,20 +69,31 @@ function History({club,latest}:{club:string;latest:WorkoutHistory}){
   </section>;
 }
 function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits:Profile["units"]}){
-  const describe=(plan:Plan)=>plan.exercises.map(raw=>{
-    const row=exerciseUnits(raw,plan.input_units,formatUnits);
-    return `${row.name} · ${row.sets} ${row.kind==="cardio"?`segments${row.seconds?` × ${row.seconds}s`:""}`:`× ${row.reps}${row.fraction?` at ${row.fraction*100}%`:row.load===undefined?"":` at ${row.load} ${formatUnits==="metric"?"kg":"lb"}`}`}`;
-  });
-  return <div className="form-grid">{[before,after].map(plan=><div key={plan.id}><strong>v{plan.version} · {plan.weeks} weeks</strong><small>{dayLabel(plan.starts_on)} · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")}</small><ul>{describe(plan).map((row,i)=><li key={i}>{row}</li>)}</ul></div>)}</div>;
+  return <div className="form-grid plan-diff">{[before,after].map(plan=><div key={plan.id}><strong>v{plan.version} · {plan.title}</strong>
+    <small>{plan.weeks} {plan.weeks===1?"week":"weeks"} · Starts {dayLabel(plan.starts_on)} · {plan.weekdays.map(day=>weekdays[day-1]).join(", ")}</small>
+    <small>Lighter weeks: {plan.lighter_weeks.join(", ")||"None"}</small>
+    <ul>{plan.exercises.map((raw,i)=>{
+      const row=exerciseUnits(raw,plan.input_units,formatUnits);
+      const prescription=row.kind==="cardio"?[
+        `${row.sets} segments`,row.distance!==undefined&&`${row.distance} ${formatUnits==="metric"?"km":"mi"}`,row.seconds!==undefined&&`${row.seconds}s per segment`,
+        row.pace&&`Pace: ${row.pace}`,row.paceFraction!==undefined&&`${row.paceFraction*100}% of mile speed`,row.zone!==undefined&&`Heart-rate zone ${row.zone}`
+      ]:[
+        `${row.sets} × ${row.reps}${row.repsMax?`–${row.repsMax}`:""}`,row.load!==undefined&&formatTrainingLoad(row.load,formatUnits),
+        row.fraction!==undefined&&`${row.fraction*100}% of estimated max`,row.effort!==undefined&&`RPE ${row.effort}`,row.superset&&`Superset: ${row.superset}`
+      ];
+      return <li key={i}>{[row.name,...prescription,`Rest: ${row.rest}s`,row.substitutions&&`Substitutions: ${row.substitutions}`,row.instructions].filter(Boolean).join(" · ")}</li>;
+    })}</ul>
+  </div>)}</div>;
 }
 function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"template"|"plan";template?:Template;plan?:Plan;seed?:Exercise[];close:()=>void;today:string;profile:Profile;action:Action}){
   const [rows,setRows]=useState<Exercise[]>(()=>template?template.exercises.map(row=>exerciseUnits(row,template.input_units,profile.units)):plan?plan.exercises.map(row=>exerciseUnits(row,plan.input_units,profile.units)):seed??defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)));
+  const heading=useRevealHeading();
   const title=kind==="plan"?(plan?`Publish v${plan.version+1}`:"Publish a plan"):(template?"Edit template":"New template");
   function patch(index:number,update:Partial<Exercise>){setRows(rows.map((row,i)=>i===index?{...row,...update}:row));}
   function reorder(index:number,offset:number){
     const list=[...rows];[list[index],list[index+offset]]=[list[index+offset],list[index]];setRows(list);
   }
-  return <section className="card card-pad editor-panel"><div className="section-line"><h2>{title}</h2><button className="icon-button" aria-label="Close editor" onClick={close}><Icon name="close"/></button></div>
+  return <section className="card card-pad editor-panel"><div className="section-line"><h2 ref={heading} tabIndex={-1}>{title}</h2><button className="icon-button" aria-label="Close editor" onClick={close}><Icon name="close"/></button></div>
     <Form label={kind==="plan"?"Publish plan":"Save template"} submit={async d=>{
       const name=value(d,"name");
       if(kind==="template") await action("template",{id:template?.id,version:template?.version,name,visibility:value(d,"visibility"),exercises:rows});
@@ -90,8 +108,8 @@ function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"
      <label>Lighter week numbers (comma-separated)<input name="lighter" defaultValue={plan?.lighter_weeks.join(",")??""} placeholder="4, 8"/></label></>}
     {rows.map((row,i)=><fieldset key={i}><legend>{row.kind==="strength"?"Strength exercise":"Cardio prescription"} {i+1}</legend><div className="form-grid">
       <label>Movement<input required value={row.name} onChange={e=>patch(i,{name:e.target.value})}/></label>
-      <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} change={sets=>patch(i,{sets:sets??1})}/>
-      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={1} change={repsMax=>patch(i,{repsMax})}/>
+      <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} step={1} change={sets=>patch(i,{sets:sets??1})}/>
+      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={1} step={1} change={repsMax=>patch(i,{repsMax})}/>
       <ExerciseNum label={`Fixed load (${profile.units==="metric"?"kg":"lb"})`} value={row.load} change={load=>patch(i,{load})}/>
       <ExerciseNum label="% of estimated max (optional)" value={row.fraction===undefined?undefined:row.fraction*100} change={fraction=>patch(i,{fraction:fraction===undefined?undefined:fraction/100})}/>
       <ExerciseNum label="Effort target (RPE)" value={row.effort} change={effort=>patch(i,{effort})}/><label>Superset group<input value={row.superset??""} onChange={e=>patch(i,{superset:e.target.value})}/></label></>:
@@ -99,7 +117,7 @@ function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"
       <ExerciseNum label="Duration (seconds)" value={row.seconds} change={seconds=>patch(i,{seconds})}/><label>Target pace<input value={row.pace??""} onChange={e=>patch(i,{pace:e.target.value})}/></label>
       <ExerciseNum label="% of mile speed (optional)" value={row.paceFraction===undefined?undefined:row.paceFraction*100} change={paceFraction=>patch(i,{paceFraction:paceFraction===undefined?undefined:paceFraction/100})}/>
       <ExerciseNum label="Heart-rate zone" value={row.zone} min={1} change={zone=>patch(i,{zone})}/></>}
-      <ExerciseNum label="Rest (seconds)" value={row.rest} change={rest=>patch(i,{rest:rest??0})}/>
+      <ExerciseNum label="Rest (seconds)" value={row.rest} min={1} step={1} change={rest=>patch(i,{rest:rest??1})}/>
       <label>Substitutions<input value={row.substitutions??""} onChange={e=>patch(i,{substitutions:e.target.value})}/></label>
       </div><label>Instructions<textarea value={row.instructions??""} onChange={e=>patch(i,{instructions:e.target.value})}/></label>
       <div className="actions"><button type="button" className="button" disabled={i===0} onClick={()=>reorder(i,-1)}>Move up</button><button type="button" className="button" disabled={i===rows.length-1} onClick={()=>reorder(i,1)}>Move down</button><button type="button" className="button" disabled={rows.length===1} onClick={()=>setRows(rows.filter((_,index)=>index!==i))}>Remove</button></div>
@@ -107,6 +125,6 @@ function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"
     <div className="actions"><button type="button" className="button" onClick={()=>setRows([...rows,newExercise("strength")])}>Add lift</button><button type="button" className="button" onClick={()=>setRows([...rows,newExercise("cardio")])}>Add cardio</button></div></Form>
   </section>;
 }
-function ExerciseNum({label,value,change,min=0}:{label:string;value?:number;change:(v:number|undefined)=>void;min?:number}){
-  return <label>{label}<input type="number" step="any" min={min} value={value??""} onChange={e=>change(e.target.value===""?undefined:Number(e.target.value))}/></label>;
+function ExerciseNum({label,value,change,min=0,step="any"}:{label:string;value?:number;change:(v:number|undefined)=>void;min?:number;step?:number|"any"}){
+  return <label>{label}<input type="number" step={step} min={min} value={value??""} onChange={e=>change(e.target.value===""?undefined:Number(e.target.value))}/></label>;
 }
