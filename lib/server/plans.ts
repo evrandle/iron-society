@@ -193,7 +193,8 @@ export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInpu
       original_due=case when flexible and ($3 < (date_trunc('week',original_due)::timestamp at time zone $4)
         or committed_at > (date_trunc('week',original_due)::timestamp at time zone $4))
         then $2 else original_due end,
-      committed_at=case when flexible and committed_at > (date_trunc('week',original_due)::timestamp at time zone $4)
+      committed_at=case when flexible and ($3 < (date_trunc('week',original_due)::timestamp at time zone $4)
+        or committed_at > (date_trunc('week',original_due)::timestamp at time zone $4))
         and date_trunc('week',original_due)<>date_trunc('week',$2::date) then $3 else committed_at end
       where id=$1`,[target.id,target.date,now(),c.timezone]);
     return {count:mapped.length};
