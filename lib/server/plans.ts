@@ -75,13 +75,27 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
     const {rowCount}=await client.query("insert into enrollments(club,athlete,plan_version,load_overrides_g) values($1,$2,$3,$4) on conflict do nothing",[c.id,c.athlete,id,JSON.stringify(personalLoads)]);
     if(rowCount) {
       const dates=datesForPlan(plan.start,plan.weeks,plan.weekdays);
+      const joinedAt=now();
+      const week=DateTime.fromJSDate(joinedAt,{zone:c.timezone}).startOf("week");
+      const weekEnd=week.plus({weeks:1}).toISODate()!;
+      const today=todayFor(c);
       const existing=upgrading?(await client.query(`select o.original_due::text,o.due::text from occurrences o join plan_versions v on v.id=o.plan_version
         where o.club=$1 and o.athlete=$2 and v.plan=$3 and o.status<>'superseded'
         and (o.overridden or o.status='skipped' or exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded'))`,[c.id,c.athlete,plan.plan])).rows:[];
-      if(upgrading) await client.query(`update occurrences o set status='superseded',superseded_at=$5,version=o.version+1 from plan_versions v
+      const frozen=new Map<string,string>();
+      if(upgrading){
+        const {rows}=await client.query<{id:string;original_due:string}>(`select o.id,o.original_due::text from occurrences o join plan_versions v on v.id=o.plan_version
+          where o.club=$1 and o.athlete=$2 and v.plan=$3 and o.original_due >= $4 and o.original_due < $5 and o.due >= $4
+          and o.committed_at <= $6 and o.status='scheduled' and not o.overridden
+          and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
+        [c.id,c.athlete,plan.plan,today,weekEnd,week.toJSDate()]);
+        for(const row of rows)frozen.set(row.original_due,row.id);
+        await client.query(`update occurrences o set status='superseded',superseded_at=$5,version=o.version+1 from plan_versions v
         where v.id=o.plan_version and v.plan=$3 and o.club=$1 and o.athlete=$2 and o.due >= $4 and o.original_due >= $4
+        and not(o.id=any($6::uuid[]))
         and o.status='scheduled' and not o.overridden and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')`,
-      [c.id,c.athlete,plan.plan,todayFor(c),now()]);
+        [c.id,c.athlete,plan.plan,today,joinedAt,[...frozen.values()]]);
+      }
       const rows= await Promise.all((plan.exercises as Exercise[]).map(async(original,index)=>{
         const item=exerciseUnits(original,plan.input_units,mode);
         const key=keysByIndex.get(index);
@@ -104,11 +118,15 @@ export async function joinPlan(c:ClubContext,id:string,mode:string,overrides:Rec
           source:`Estimated max · ${age} days old`};
       }));
       for(const due of dates) {
-        if(upgrading&&(due<todayFor(c)||existing.some(row=>row.original_due===due||row.due===due))) continue;
+        if(upgrading&&(due<today||existing.some(row=>row.original_due===due||row.due===due))) continue;
         const week=1+Math.floor(DateTime.fromISO(due,{zone:"UTC"}).diff(DateTime.fromISO(plan.start,{zone:"UTC"}),"days").days/7);
         const adjusted=plan.lighter_weeks.includes(week) ? rows.map((row)=>({...row,sets:Math.max(1,row.sets-1)})) : rows;
-        await client.query(`insert into occurrences(club,athlete,plan_version,title,original_due,due,prescription,committed_at)
-          values($1,$2,$3,$4,$5,$5,$6,$7)`,[c.id,c.athlete,id,plan.title,due,JSON.stringify({exercises:adjusted,units:mode}),now()]);
+        const prescription=JSON.stringify({exercises:adjusted,units:mode});
+        const committed=frozen.get(due);
+        if(committed)await client.query("update occurrences set plan_version=$2,title=$3,prescription=$4,version=version+1 where id=$1",
+          [committed,id,plan.title,prescription]);
+        else await client.query(`insert into occurrences(club,athlete,plan_version,title,original_due,due,prescription,committed_at)
+          values($1,$2,$3,$4,$5,$5,$6,$7)`,[c.id,c.athlete,id,plan.title,due,prescription,joinedAt]);
       }
     }
     const {rows}=await client.query("select id,due::text,prescription from occurrences where athlete=$1 and plan_version=$2 order by due",[c.athlete,id]);

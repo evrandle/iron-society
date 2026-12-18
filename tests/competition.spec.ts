@@ -48,6 +48,29 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await read(change("enroll",{goals:[goal],weeks:[next]},member));
     await read(change("lock"));
 
+    const exercises=[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}];
+    const finish=async(date:string,occurrence?:string,work=exercises)=>{
+      const {id:workout}=await read<{id:string}>(post(member,"start",{operation:randomUUID(),date,occurrence,title:"Extra training",units:"imperial",exercises:work}));
+      const fresh=await read<FullWorkout>(member.get(`/api/workout?club=${club}&id=${workout}`));
+      await read(post(member,"finish",{id:workout,version:fresh.version,operation:randomUUID(),visibility:"club",
+        draft:{...fresh.draft,rows:fresh.draft.rows.map(row=>({...row,done:true}))}}));
+      return workout;
+    };
+    const thisWeek=monday.toISODate()!;
+    await db.query("update seasons set starts_on=$2 where id=$1",[id,thisWeek]);
+    await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,thisWeek]);
+    const swap={title:"Updated committed prescription",start:thisWeek,weeks:1,weekdays:[DateTime.fromISO(today).weekday],exercises};
+    const {id:v1}=await read<{id:string}>(post(owner,"publish",swap));
+    const [frozen]=await read<{id:string}[]>(post(member,"join-plan",{id:v1}));
+    await db.query("update occurrences set committed_at=$2 where id=$1",[frozen.id,monday.minus({days:1}).toJSDate()]);
+    expect((await view()).board[0].attendance).toEqual({completed:0,eligible:1,percent:0});
+    const planId=(await read<Dashboard>(owner.get(`/api/dashboard?club=${club}`))).plans.find(p=>p.id===v1)!.plan;
+    const {id:v2}=await read<{id:string}>(post(owner,"publish",{...swap,plan:planId,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
+    const [updated]=await read<{id:string;prescription:{exercises:{reps:number}[]}}[]>(post(member,"join-plan",{id:v2,replaceFuture:true}));
+    expect(updated.prescription.exercises[0].reps).toBe(6);
+    await finish(today,updated.id);
+    expect((await view()).board[0].attendance).toEqual({completed:1,eligible:1,percent:100});
+
     // Move the enrolled fixture to a past season without waiting twelve real weeks.
     await db.query("update seasons set starts_on=$2,ends_on=$3,rules=jsonb_set(rules,'{events,0,due}',to_jsonb($4::text)) where id=$1",[id,first,end,first]);
     await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,first]);
@@ -57,17 +80,9 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     expect((await change("enroll",{goals:[goal],weeks:[first]},member)).status()).toBe(409);
     expect((await view()).season).toMatchObject({state:"locked",rules:{target:10,version:"iron-competition-1"}});
 
-    const exercises=[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}];
     const {id:plan}=await read<{id:string}>(post(owner,"publish",{title:"Four committed sessions",start:first,weeks:1,weekdays:[1,2,3,4],exercises}));
     const sessions=await read<{id:string;due:string}[]>(post(member,"join-plan",{id:plan}));
     await db.query("update occurrences set committed_at=$2 where plan_version=$1",[plan,start.minus({days:1}).toJSDate()]);
-    const finish=async(date:string,occurrence?:string,work=exercises)=>{
-      const {id:workout}=await read<{id:string}>(post(member,"start",{operation:randomUUID(),date,occurrence,title:"Extra training",units:"imperial",exercises:work}));
-      const fresh=await read<FullWorkout>(member.get(`/api/workout?club=${club}&id=${workout}`));
-      await read(post(member,"finish",{id:workout,version:fresh.version,operation:randomUUID(),visibility:"club",
-        draft:{...fresh.draft,rows:fresh.draft.rows.map(row=>({...row,done:true}))}}));
-      return workout;
-    };
     for(const session of sessions.slice(0,3))await finish(session.due,session.id);
     await finish(first);
     const benchmark=await finish(first,undefined,[{...exercises[0],name:"Bench press",load:216,reps:1}]);
