@@ -97,7 +97,10 @@ async function run(request:NextRequest) {
     if(post && ["request-code","verify","demo-login"].includes(action)) {
       const address=email.parse(body?.email);
       await throttle(`auth:${request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim()??"local"}`,80,900000);
-      if(action==="request-code") { await sendCode(address); return reply({sent:true}); }
+      if(action==="request-code"){
+        const delivery=await sendCode(address);
+        return reply({sent:delivery==="sent"});
+      }
       const key=await login(address,action==="verify"?z.string().regex(/^\d{6}$/).parse(body.code):null);
       const response=reply({signedIn:true});
       response.cookies.set(cookie,key,{httpOnly:true,sameSite:"lax",secure:request.nextUrl.protocol==="https:",path:"/",maxAge:30*86400});

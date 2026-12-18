@@ -21,7 +21,7 @@ describe("email delivery",()=>{
     const info=vi.spyOn(console,"info").mockImplementation(()=>{});
     fetchEmail.mockResolvedValue(new Response(null,{status:200}));
     expect(emailLoginAvailable()).toBe(true);
-    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe(true);
+    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe("sent");
     expect(fetchEmail).toHaveBeenCalledExactlyOnceWith("https://api.resend.com/emails",expect.objectContaining({
       method:"POST",headers:{Authorization:"Bearer mock-key","Content-Type":"application/json"},redirect:"error",
     }));
@@ -48,10 +48,10 @@ describe("email delivery",()=>{
     const error=vi.spyOn(console,"error").mockImplementation(()=>{});
     fetchEmail.mockResolvedValueOnce(new Response("provider detail",{status:429})).mockRejectedValueOnce(new Error("transport detail"));
     await expect(deliverInvite("athlete@example.com","Foundry","/invite/test-token")).resolves.toBe("failed");
-    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe(false);
+    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe("uncertain");
     vi.stubEnv("RESEND_API_KEY",undefined);
     expect(emailLoginAvailable()).toBe(false);
-    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe(false);
+    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe("rejected");
     expect(fetchEmail).toHaveBeenCalledTimes(2);
     expect(error).not.toHaveBeenCalled();
   });
@@ -59,7 +59,7 @@ describe("email delivery",()=>{
     vi.stubEnv("IRON_EMAIL_MODE","sandbox");
     const info=vi.spyOn(console,"info").mockImplementation(()=>{});
     expect(emailLoginAvailable()).toBe(true);
-    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe(true);
+    await expect(deliverLoginCode("athlete@example.com","012345")).resolves.toBe("sent");
     await expect(deliverInvite("athlete@example.com","Foundry","/invite/test-token")).resolves.toBeUndefined();
     expect(info).toHaveBeenCalledWith("[sandbox email] %s verification code: %s","athlete@example.com","012345");
     expect(fetchEmail).not.toHaveBeenCalled();

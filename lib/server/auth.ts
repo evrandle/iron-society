@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { db, now, Problem, transaction } from "./db";
 import { deliverLoginCode,emailLoginAvailable } from "./email";
 
@@ -24,22 +24,55 @@ export async function throttle(bucket: string, max: number, windowMs: number) {
 export async function sendCode(email: string) {
   if(!emailLoginAvailable())throw new Problem(503,"Email delivery is unavailable.");
   await throttle(`email:${email}`,5,3600000);
-  const code = String(randomInt(0,1000000)).padStart(6,"0");
-  const sandbox=process.env.IRON_EMAIL_MODE==="sandbox";
-  if(!sandbox&&!await deliverLoginCode(email,code))throw new Problem(503,"We couldn't send a sign-in code. Try again later.");
-  await db.query(
-    `insert into email_codes(email,digest,expires_at) values($1,$2,$3)
-     on conflict(email) do update set digest=excluded.digest,expires_at=excluded.expires_at,tries=0`,
-    [email,digest(email+":"+code),new Date(now().getTime()+600000)]);
-  if(sandbox)await deliverLoginCode(email,code);
+  const makeCode=()=>String(randomInt(0,1000000)).padStart(6,"0");
+  if(process.env.IRON_EMAIL_MODE==="sandbox"){
+    const code=makeCode();
+    await transaction(async client=>{
+      await client.query(
+        `insert into email_codes(email,digest,expires_at) values($1,$2,$3)
+         on conflict(email) do update set digest=excluded.digest,expires_at=excluded.expires_at,tries=0`,
+        [email,digest(email+":"+code),new Date(now().getTime()+600000)]);
+      await client.query("delete from email_code_deliveries where email=$1",[email]);
+    });
+    await deliverLoginCode(email,code);
+    return "sent";
+  }
+  const id=randomUUID();
+  const code=await transaction(async client=>{
+    const at=now();
+    const {rows:[previous]}=await client.query(
+      `insert into email_codes(email,digest,expires_at) values($1,'',$2)
+       on conflict(email) do update set email=excluded.email returning digest,expires_at,tries`,[email,at]);
+    await client.query("delete from email_code_deliveries where email=$1 and expires_at<=$2",[email,at]);
+    const {rows}=await client.query<{digest:string}>("select digest from email_code_deliveries where email=$1",[email]);
+    const active=new Set(rows.map(row=>row.digest));
+    if(previous.expires_at>at)active.add(previous.digest);
+    if(!active.size&&previous.tries)await client.query("update email_codes set tries=0 where email=$1",[email]);
+    let code:string,hash:string;
+    do {
+      code=makeCode();
+      hash=digest(email+":"+code);
+    }while(active.has(hash));
+    await client.query("insert into email_code_deliveries(id,email,digest,expires_at) values($1,$2,$3,$4)",
+      [id,email,hash,new Date(+at+600000)]);
+    return code;
+  });
+  const delivery=await deliverLoginCode(email,code);
+  if(delivery==="rejected"){
+    await db.query("delete from email_code_deliveries where id=$1",[id]);
+    throw new Problem(503,"We couldn't send a sign-in code. Try again later.");
+  }
+  return delivery;
 }
 export async function login(email: string, code: string | null) {
   if (code === null && !isDemoEmail(email)) throw new Problem(403,"Demo sign-in is not available.");
   const verified = await transaction(async (client) => {
     if(code !== null) {
       const { rows:[challenge] } = await client.query("select * from email_codes where email=$1 for update",[email]);
-      if(!challenge || +challenge.expires_at <= +now() || challenge.tries>=5) return null;
-      if(challenge.digest !== digest(email+":"+code)) {
+      if(!challenge||challenge.tries>=5)return null;
+      const at=now(),hash=digest(email+":"+code);
+      if(!(challenge.expires_at>at&&challenge.digest===hash)&&!(await client.query(
+        "select 1 from email_code_deliveries where email=$1 and digest=$2 and expires_at>$3",[email,hash,at])).rowCount){
         await client.query("update email_codes set tries=tries+1 where email=$1",[email]);
         return null;
       }
