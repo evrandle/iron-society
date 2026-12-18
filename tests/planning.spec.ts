@@ -49,6 +49,24 @@ test("Home designer saves a template and places flexible workouts with safe cale
     await expect(designer.getByLabel("Workout name")).toHaveValue(title);
     await expect(cardio.getByLabel("Duration (seconds)")).toHaveValue("600");
   }finally{await read(post("discard",{id:other.id}));}
+  const bootstrap=await read<Bootstrap>(client.get("/api/bootstrap"));
+  const differentClub=bootstrap.clubs.find(c=>c.name==="Foundry Athletics")!;
+  const inOtherClub=(name:string,data:object)=>client.post(`/api/${name}?club=${differentClub.id}`,{data});
+  const remote=await read<{id:string}>(inOtherClub("start",{title:"Active in another club",operation:randomUUID(),units:"imperial"}));
+  try{
+    await designer.getByLabel("Workout date").fill(tuesday);
+    await designer.getByRole("button",{name:"Start now",exact:true}).click();
+    await designer.getByRole("alert").getByRole("link",{name:"Resume workout"}).click();
+    await expect(page.getByRole("heading",{name:"Active in another club"})).toBeVisible();
+    await page.goto(`/home/club/${differentClub.id}`);
+    await page.goto("/design");
+    await expect(designer.getByLabel("Workout name")).toHaveValue("");
+    await page.goto(`/home/club/${club}`);
+    await launch.click();
+    await expect(designer.getByLabel("Workout name")).toHaveValue(title);
+    await expect(designer.getByLabel("Workout date")).toHaveValue(tuesday);
+    await expect(cardio.getByLabel("Duration (seconds)")).toHaveValue("600");
+  }finally{await read(inOtherClub("discard",{id:remote.id}));}
   await designer.getByLabel("Template visibility").selectOption("club");
   await designer.getByRole("button",{name:"Save template"}).click();
   await expect(designer.getByRole("status")).toHaveText("Template saved.");
@@ -106,6 +124,12 @@ test("Home designer saves a template and places flexible workouts with safe cale
   await blocked();
   await read(post("delete-template",{id:template.id,version:template.version}));
   expect((await dashboard()).occurrences.find(o=>o.id===placed.id)?.completed).toBe(id);
+  await page.goto("/design");
+  await expect(designer.getByLabel("Workout name")).toHaveValue("");
+  await designer.getByLabel("Workout name").fill("Design to discard");
+  await designer.getByRole("button",{name:"Discard design"}).click();
+  await page.reload();
+  await expect(designer.getByLabel("Workout name")).toHaveValue("");
 });
 
 for(const viewport of [{width:360,height:800,name:"mobile"},{width:1440,height:900,name:"desktop"}]){
