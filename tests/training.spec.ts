@@ -450,7 +450,8 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await fresh.close();
 });
 
-test("Keep my draft preserves the offline Start and Finish times after a version conflict",async({page})=>{
+for(const choice of ["Keep my draft","Use server version"] as const)
+test(`${choice} ${choice==="Keep my draft"?"preserves":"discards"} the offline Start and Finish times after a version conflict`,async({page})=>{
   await auth(page.request,eli);
   const club=await newClub(page.request);
   const draft=await ok<{id:string}>(mutation(page.request,"start",club,{title:"Offline timing conflict",units:"imperial",
@@ -472,12 +473,24 @@ test("Keep my draft preserves the offline Start and Finish times after a version
     await ok(mutation(page.request,"draft",club,{id:draft.id,version:server.version,draft:{...server.draft,note:"Another device"}}));
     await page.context().setOffline(false);
     await expect(page.getByRole("heading",{name:"Draft conflict"})).toBeVisible();
-    await page.getByRole("button",{name:"Keep my draft"}).click();
-    await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
-    const saved=await workout(page.request,club,draft.id);
-    expect(saved.started_at).toBe(startedAt.toISOString());
-    expect(saved.finished_at).toBe(finishedAt.toISOString());
-    expect(saved.draft.rows[0].done).toBe(true);
+    await page.getByRole("button",{name:choice}).click();
+    if(choice==="Keep my draft"){
+      await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+      const saved=await workout(page.request,club,draft.id);
+      expect(saved.started_at).toBe(startedAt.toISOString());
+      expect(saved.finished_at).toBe(finishedAt.toISOString());
+      expect(saved.draft.rows[0].done).toBe(true);
+    }else{
+      await expect(page.getByRole("button",{name:"Start",exact:true})).toBeEnabled();
+      await expect(page.getByRole("heading",{name:"Finish queued"})).toHaveCount(0);
+      await expect(page.getByLabel("Private notes")).toHaveValue("Another device");
+      await page.getByLabel("Private notes").fill("New edit after discarding");
+      await expect.poll(async()=>(await workout(page.request,club,draft.id)).draft.note).toBe("New edit after discarding");
+      const saved=await workout(page.request,club,draft.id);
+      expect(saved.started_at).toBeNull();
+      expect(saved.finished_at).toBeNull();
+      expect(saved.draft.rows[0].done).toBe(false);
+    }
   } finally {
     await page.context().setOffline(false);
     if((await workout(page.request,club,draft.id)).status==="active")await ok(mutation(page.request,"discard",club,{id:draft.id}));
