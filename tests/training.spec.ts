@@ -284,6 +284,40 @@ test("group workout RSVPs keep one scaled personal session and the feed groups o
   await expect(post.getByText("Bea Santos",{exact:true})).toBeVisible();
   await member.dispose();
 });
+test("group sessions stop showing unstartable calendar slots when the host leaves or is removed",async({playwright,baseURL})=>{
+  const [owner,host]=await Promise.all([1,2].map(()=>playwright.request.newContext({baseURL})));
+  try{
+    const [,account]=await Promise.all([auth(owner,alex),auth(host,bea)]);
+    for(const operation of ["leave","remove"]){
+      const club=await newClub(owner);
+      await ok(accept(host,(await invite(owner,club)).token));
+      const today=(await state(owner,club)).today;
+      const {id:template}=await ok<{id:string}>(mutation(host,"template",club,{name:"Host template",visibility:"club",
+        exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}]}));
+      const title="Hosted training",savedTitle="Already logged";
+      for(const name of [title,savedTitle]){
+        const {id}=await ok<{id:string}>(mutation(host,"meetup",club,{title:name,due:today,workout:{kind:"template",id:template}}));
+        await ok(mutation(owner,"rsvp",club,{id,attending:true}));
+      }
+      const before=await state(owner,club);
+      const unstarted=before.occurrences.find(o=>o.mine&&o.title===title)!;
+      const completed=before.occurrences.find(o=>o.mine&&o.title===savedTitle)!;
+      const start=(occurrence:string)=>mutation(owner,"start",club,{occurrence,title,units:"imperial",operation:randomUUID()});
+      const {id}=await ok<{id:string}>(start(completed.id));
+      const logged=await workout(owner,club,id);
+      await ok(mutation(owner,"finish",club,{id,version:logged.version,visibility:"club",operation:randomUUID(),
+        draft:{...logged.draft,rows:logged.draft.rows.map(row=>({...row,done:true}))}}));
+      if(operation==="leave")await ok(mutation(host,"leave",club,{}));
+      else await ok(mutation(owner,"member",club,{operation,athlete:account.actor!.id}));
+      const after=await state(owner,club);
+      expect(after.meetups).toHaveLength(0);
+      expect((await start(unstarted.id)).status()).toBe(404);
+      expect(after.occurrences.filter(o=>o.mine)).toEqual([expect.objectContaining({id:completed.id,completed:id})]);
+    }
+  }finally{
+    await Promise.all([owner.dispose(),host.dispose()]);
+  }
+});
 test("scheduled team RSVP, privacy-safe CSV import, and account deletion",async({playwright,baseURL})=>{
   const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));
   await Promise.all([auth(owner,alex),auth(outsider,eli)]);
