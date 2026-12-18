@@ -24,7 +24,11 @@ for(const width of [360,1440]){
       await expect(page.getByRole("heading",{name:"Progress",exact:true})).toBeVisible();
       const history=page.locator(".progress-filters");
       await history.getByLabel("Compare with a friend").selectOption({label:"Alex Morgan"});
-      await expect(page.getByRole("img",{name:/Bench press history/})).toBeVisible();
+      const benchChart=page.getByRole("img",{name:/Bench press history/});
+      await expect(benchChart).toBeVisible();
+      await expect(benchChart.locator(".history-dates")).toHaveCSS("font-size","12px");
+      await expect(benchChart.locator(".history-scale")).toHaveCSS("font-size","12px");
+      await expect(benchChart.locator("polyline")).toHaveCount(2);
       await expect(page.locator("figcaption")).toContainText("Alex Morgan");
       await capture(page,"overlay",width);
       await page.getByText("Show results table").click();
@@ -32,6 +36,14 @@ for(const width of [360,1440]){
       await expect(page.getByRole("table")).toContainText("Bea Santos");
       await capture(page,"results",width);
       await page.getByText("Show results table").click();
+      await history.getByLabel("Benchmark").selectOption("mile");
+      const mileChart=page.getByRole("img",{name:/Mile history/});
+      await expect(mileChart.locator(".history-dates span")).toHaveCount(1);
+      await expect(mileChart.locator(".history-dates")).toHaveCSS("font-size","12px");
+      await expect(mileChart.locator("polyline")).toHaveCount(0);
+      await expect(mileChart.locator(".chart-point")).toHaveCount(2);
+      await expect(page.locator("figcaption")).toContainText("Alex Morgan · 1 result");
+      await history.getByLabel("Benchmark").selectOption("bench-press");
       await history.getByLabel("History range").selectOption({label:"Week"});
 
       await page.getByRole("button",{name:"Record a test"}).click();

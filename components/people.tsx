@@ -67,19 +67,29 @@ function benchmarkUnit(metric:Metric,units:Profile["units"]){
   return type==="time"||type==="duration"?"seconds":type==="distance"?"cm":type==="reps"?"reps":units==="metric"?"kg":"lb";
 }
 function HistoryChart({series,profile,friend,zone,metric}:{series:Observation[];profile:Profile;friend?:{id:string;name:string};zone:string;metric:Metric}){
-  const dates=series.map(item=>Date.parse(item.performed_at)),values=series.map(item=>Number(item.value));
-  const first=Math.min(...dates),last=Math.max(...dates),min=Math.min(...values),max=Math.max(...values);
-  const px=(d:number)=>first===last?220:68+316*(d-first)/(last-first);
-  const py=(n:number)=>min===max?63:108-90*(n-min)/(max-min);
-  const ticks=min===max?[min]:[max,min];
-  const athletes=friend?[{id:profile.id,name:"You"},friend]:[{id:profile.id,name:"You"}];
+  const points=series.map(item=>({...item,day:Date.parse(DateTime.fromISO(item.performed_at,{zone}).toISODate()!),result:Number(item.value)}));
+  const dates=points.map(item=>item.day),values=points.map(item=>item.result);
+  const first=Math.min(...dates),last=Math.max(...dates),min=Math.min(...values),max=Math.max(...values),singleDay=first===last;
+  const x=(day:number)=>singleDay?50:100*(day-first)/(last-first);
+  const y=(result:number)=>min===max?50:100*(max-result)/(max-min);
+  const ticks=min===max?[min]:[max,min],days=singleDay?[first]:[first,last];
+  const athletes=[{id:profile.id,name:"You"},...(friend?[friend]:[])].map((athlete,i)=>{
+    const results=points.filter(item=>item.athlete===athlete.id);
+    return {...athlete,results,trend:results.some(item=>item.day!==results[0].day),style:i?"chart-friend":"chart-own"};
+  });
   return <figure className="history-chart">
-    <svg className="progress-chart" viewBox="0 0 400 140" role="img" aria-label={`${standards[metric].name} history. See results table for exact dates and values.`}>
-      {ticks.map(n=><g key={n}><path d={`M68 ${py(n)}h316`} stroke="#d6ccba"/><text x="62" y={py(n)} dy=".32em" textAnchor="end">{display({metric,value:String(n)},profile.units)}</text></g>)}
-      {(first===last?[first]:[first,last]).map((date,i)=><text key={date} x={px(date)} y="132" textAnchor={first===last?"middle":i?"end":"start"}>{DateTime.fromMillis(date,{zone}).toFormat("LLL d, yy")}</text>)}
-      {athletes.map(({id},i)=>{const points=series.filter(item=>item.athlete===id);return <g key={id} className={i?"chart-friend":"chart-own"}><polyline points={points.map(item=>`${px(Date.parse(item.performed_at))},${py(Number(item.value))}`).join(" ")} fill="none" strokeWidth="2" strokeDasharray={i?"5 3":undefined}/>{points.map(item=><circle key={item.id} cx={px(Date.parse(item.performed_at))} cy={py(Number(item.value))} r="3"/>)}</g>;})}
-    </svg>
-    <figcaption>{athletes.map(({id,name},i)=><span key={id}><i className={i?"chart-friend":"chart-own"} aria-hidden/>{name}{!series.some(item=>item.athlete===id)&&" · No results in this period"}</span>)}</figcaption>
+    <div className={`history-plot${singleDay?" history-single-day":""}`} role="img" aria-label={`${standards[metric].name} history. See results table for exact dates and values.`}>
+      <div className="history-scale">{ticks.map(n=><span key={n} style={{top:`${y(n)}%`}}>{display({metric,value:String(n)},profile.units)}</span>)}</div>
+      <div className="history-drawing">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {ticks.map(n=><line key={n} x1="0" x2="100" y1={y(n)} y2={y(n)} stroke="#d6ccba" vectorEffect="non-scaling-stroke"/>)}
+          {athletes.filter(athlete=>athlete.trend).map(({id,results,style})=><polyline key={id} className={style} points={results.map(item=>`${x(item.day)},${y(item.result)}`).join(" ")} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke"/>)}
+        </svg>
+        {athletes.flatMap(({results,style})=>results.map(item=><i key={item.id} className={`chart-point ${style}`} style={{left:`${x(item.day)}%`,top:`${y(item.result)}%`}} aria-hidden="true"/>))}
+      </div>
+      <div className="history-dates">{days.map(day=><span key={day}>{DateTime.fromMillis(day,{zone:"utc"}).toFormat("LLL d, yy")}</span>)}</div>
+    </div>
+    <figcaption>{athletes.map(({id,name,results,style,trend})=><span key={id}><i className={`${style}${trend?" chart-key-line":" chart-key-point"}`} aria-hidden/>{name}{!results.length?" · No results in this period":results.length===1?" · 1 result":""}</span>)}</figcaption>
   </figure>;
 }
 export function Progress({data,profile,action,zone}:{data:Dashboard;profile:Profile;action:Action;zone:string}){

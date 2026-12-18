@@ -168,14 +168,24 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .progress-editor .section-line{align-items:center}
 .progress-notice{color:var(--forest);font-weight:700}
 .history-chart{margin:0;background:#fcf7ed;border:1px solid var(--line);border-radius:5px}
-.progress-chart{display:block;width:100%;height:auto;max-width:800px;margin:auto}
-.progress-chart text{fill:var(--muted);font-size:13px}
+.history-plot{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:12px;max-width:800px;margin:auto;padding:16px 14px 0;font-size:12px;line-height:1.2;color:var(--muted)}
+.history-scale{position:relative;display:grid;text-align:right}
+.history-scale span{position:relative;grid-area:1/1;align-self:start;transform:translateY(-50%)}
+.history-drawing{position:relative;height:clamp(94px,16vw,168px)}
+.history-single-day .history-drawing{height:58px}
+.history-drawing svg{display:block;overflow:visible;width:100%;height:100%}
+.history-dates{grid-column:2;display:flex;justify-content:space-between;gap:6px}
+.history-single-day .history-dates{justify-content:center}
 .chart-own{color:#17664a}.chart-friend{color:#875b1e}
-.progress-chart g[class]{stroke:currentColor;fill:currentColor}
+.history-drawing .chart-friend{stroke-dasharray:5 3}
+.chart-point,.chart-key-point{display:block;width:8px;height:8px;border-radius:50%;background:currentColor}
+.chart-point{position:absolute;transform:translate(-50%,-50%)}
+.chart-point.chart-friend,.chart-key-point.chart-friend{width:12px;height:12px;background:none;border:2px solid currentColor}
 .history-chart figcaption{display:flex;flex-wrap:wrap;justify-content:center;gap:7px 18px;padding:8px 10px 11px;font-size:.78rem;color:var(--forest)}
 .history-chart figcaption span{display:inline-flex;align-items:center;gap:5px;overflow-wrap:anywhere}
-.history-chart figcaption i{width:19px;flex:none;border-top:3px solid}
-.history-chart figcaption .chart-friend{border-top-style:dashed}
+.history-chart figcaption i{flex:none}
+.chart-key-line{width:19px;border-top:3px solid}
+.chart-key-line.chart-friend{border-top-style:dashed}
 .history-results td{padding:3px 5px}
 .history-results a{display:inline-flex;align-items:center;min-width:44px;min-height:44px}
 .goal-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(115px,175px) auto;gap:10px;align-items:center;padding:12px 0;border-top:1px solid var(--line);font-size:.84rem;overflow-wrap:anywhere}
