@@ -97,7 +97,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     const timer=setTimeout(async()=>{
       const snapshot=current.current;
       if(!snapshot?.dirty||snapshot.pending||saving.current||!navigator.onLine) return;
-      if(snapshot.draft.rows.some(row=>!row.exercise.trim())) return;
+      if(snapshot.draft.rows.some(row=>!row.exercise.trim()||hasBlankNumbers(row))) return;
       saving.current=true;
       try {
         const {version}=await api<{version:number}>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft)});
@@ -139,6 +139,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     const snapshot=current.current;
     if(!snapshot) return;
     if(details.rows.some(row=>!row.exercise.trim())){setError("Enter an exercise name for every set.");return;}
+    if(details.rows.some(row=>row.done&&hasBlankNumbers(row))){setError("Enter numeric values for every completed set before saving.");return;}
     const clean=sanitizeDraft(details);
     const cleanSummary=summarize(clean);
     if(cleanSummary.observations.length===0&&!clean.rows.some(row=>row.done&&(row.kind==="cardio"?row.seconds>0:row.reps>0))){setError("Complete at least one set or cardio segment first.");return;}
@@ -194,6 +195,9 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       <button className="text-button danger" disabled={busy||offline} title={offline?(active?"Reconnect to discard":"Reconnect to delete"):undefined} onClick={()=>{if(confirm(active?"Discard this workout and all its sets?":"Delete this workout and retract its shared records?"))void api("discard",club.id,{id}).then(async()=>{await local("delete",id);void refresh();navigate("/train");}).catch(e=>setError(e.message));}}>{active?"Discard workout":"Delete workout"}</button>
     </section>}
   </div>;
+}
+function hasBlankNumbers(row:SetRow){
+  return row.kind==="strength"?!Number.isFinite(row.load)||!Number.isFinite(row.reps):!Number.isFinite(row.distance)||!Number.isFinite(row.seconds);
 }
 function clamp(value:number,min:number,max:number,fallback=0){
   if(!Number.isFinite(value)) return fallback;
