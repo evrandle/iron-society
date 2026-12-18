@@ -1,12 +1,18 @@
 import { describe,expect,it } from "vitest";
 import { competitionRanks,estMax,fromGrams,fromMillimeters,goalProgress,intervalSeconds,roundLoad,toGrams,toMillimeters,weekBounds } from "../lib/domain";
-import { exerciseUnits,formatTrainingLoad,type SetRow } from "../lib/training";
+import { exerciseUnits,formatTrainingLoad,planLifts,previousPlanLoad,type Exercise,type SetRow } from "../lib/training";
 import { summarize } from "../lib/workout-math";
 import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
 
 const row: SetRow={id:"fixture",exercise:"Bench press",kind:"strength",type:"work",done:true,load:225,reps:5,rest:120,distance:0,seconds:0};
 describe("training calculation contract",()=>{
+  it("keeps an entry's personal load when its movement is renamed to a canonical alias",()=>{
+    const entry:Exercise={entryId:crypto.randomUUID(),name:"Strict pull-up",kind:"strength",sets:3,reps:5,rest:90};
+    const prior={id:crypto.randomUUID(),exercises:[entry],load_overrides_g:{[entry.entryId!]:4500}};
+    const renamed=planLifts([{...entry,name:"Strict pull-ups"}]);
+    expect(previousPlanLoad(renamed[0],renamed,prior)).toBe(4500);
+  });
   it("only counts successful work reps and separates estimated from tested maxes",()=>{
     const results=summarize({units:"imperial",rows:[row,row,row,{...row,type:"warmup"},{...row,reps:0},{...row,done:false}],restEnd:null,pausedAt:null,pausedMs:0,note:""});
     expect(fromGrams(results.volume,"imperial")).toBeCloseTo(3375);

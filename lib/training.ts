@@ -76,7 +76,7 @@ export const planEntryId=(version:string,index:number)=>`${version}:${index}`;
 export function previousPlanLoad(lift:ReturnType<typeof planLifts>[number],lifts:ReturnType<typeof planLifts>,prior?:{id:string;exercises:Exercise[];load_overrides_g:Record<string,number>}){
   if(!prior)return;
   const old=planLifts(prior.exercises);
-  const sameMovement=(row:typeof lift)=>slug(row.name)===slug(lift.name);
+  const sameMovement=(row:typeof lift)=>liftMetric(row.name)===liftMetric(lift.name);
   const identified=lift.entryId?old.find(row=>(row.entryId??planEntryId(prior.id,row.index))===lift.entryId):undefined;
   if(identified)return sameMovement(identified)?prior.load_overrides_g[identified.key]:undefined;
   const matches=old.filter(sameMovement);
