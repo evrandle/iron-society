@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import { z } from "zod";
 import { demoAthletes, login, logout, sendCode, throttle, viewer } from "@/lib/server/auth";
 import { db, now, Problem } from "@/lib/server/db";
+import { emailLoginAvailable } from "@/lib/server/email";
 import { importHistory } from "@/lib/server/imports";
 import { csvInput } from "@/lib/csv";
 import { changeSeason, competition, saveSeason, seasonActionInput, seasonInput } from "@/lib/server/competition";
@@ -96,7 +97,10 @@ async function run(request:NextRequest) {
     if(post && ["request-code","verify","demo-login"].includes(action)) {
       const address=email.parse(body?.email);
       await throttle(`auth:${request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim()??"local"}`,80,900000);
-      if(action==="request-code") { await sendCode(address); return reply({sent:true}); }
+      if(action==="request-code"){
+        const delivery=await sendCode(address);
+        return reply({sent:delivery==="sent"});
+      }
       const key=await login(address,action==="verify"?z.string().regex(/^\d{6}$/).parse(body.code):null);
       const response=reply({signedIn:true});
       response.cookies.set(cookie,key,{httpOnly:true,sameSite:"lax",secure:request.nextUrl.protocol==="https:",path:"/",maxAge:30*86400});
@@ -112,7 +116,7 @@ async function run(request:NextRequest) {
     if(!post && action==="bootstrap") {
       const {id,name,initials,units,timezone,days,sharing,onboarded,email}=actor??{};
       return reply({demo:process.env.IRON_DEMO==="1",demoAthletes:process.env.IRON_DEMO==="1"?demoAthletes:[],
-        sandbox:process.env.IRON_EMAIL_MODE==="sandbox",actor:actor?{id,name,initials,units,timezone,days,sharing,onboarded,email}:null,
+        sandbox:process.env.IRON_EMAIL_MODE==="sandbox",emailLogin:emailLoginAvailable(),actor:actor?{id,name,initials,units,timezone,days,sharing,onboarded,email}:null,
         clubs:actor?await clubsFor(actor.id):[]});
     }
     if(!actor) throw new Problem(401,"Sign in to continue.");

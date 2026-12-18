@@ -2,6 +2,7 @@ import { z } from "zod";
 import { stopMemberConnections } from "./connections";
 import { db, now, Problem, transaction } from "./db";
 import { digest, throttle, token } from "./auth";
+import { deliverInvite } from "./email";
 import { sharing, units, uuid } from "../training";
 import type { InvitationPreview } from "../view";
 
@@ -52,7 +53,9 @@ export async function createInvite(context:ClubContext,recipient?:string) {
   const {rows:[invite]}=await db.query(
     "insert into invites(club,inviter,digest,recipient,expires_at) values($1,$2,$3,$4,$5) returning id,expires_at",
     [context.id,context.athlete,digest(raw),recipient??null,new Date(+now()+7*86400000)]);
-  return {...invite,path:`/invite/${raw}`};
+  const path=`/invite/${raw}`;
+  const delivery=recipient?await deliverInvite(recipient,context.name,path):undefined;
+  return {...invite,path,delivery};
 }
 export async function acceptInvite(athlete:string,email:string,raw:string) {
   return transaction(async(client)=>{

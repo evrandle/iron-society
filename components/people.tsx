@@ -35,7 +35,7 @@ export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete
   </>;
 }
 export function Clubhouse({data,club,profile,member,action,recordsOnly=false}:{data:Dashboard;club:Club;profile:Profile;member?:string;action:Action;recordsOnly?:boolean}){
-  const [invite,setInvite]=useState<{id:string;url:string}|null>(null),[error,setError]=useState(""),[copyStatus,setCopyStatus]=useState("");
+  const [invite,setInvite]=useState<{id:string;url:string;delivery?:"sent"|"failed"}|null>(null),[error,setError]=useState(""),[copyStatus,setCopyStatus]=useState("");
   const inviteEntry=data.invites.find(item=>item.id===invite?.id);
   const shareableInvite=invite&&!inviteEntry?.revoked_at&&!inviteEntry?.accepted_by&&!inviteEntry?.expired?invite:null;
   const selected=data.members.find(item=>item.id===member);
@@ -53,7 +53,8 @@ export function Clubhouse({data,club,profile,member,action,recordsOnly=false}:{d
     <section className="card card-pad"><h2>Club records</h2>{records.length?<table className="results"><thead><tr><th>Benchmark</th><th>Holder</th><th>Result</th></tr></thead><tbody>{records.map((item,i)=><tr key={i}><td>{metricName(item.metric)}<small>{item.protocol}</small></td><td>{item.name}</td><td>{display(item,profile.units)}</td></tr>)}</tbody></table>:<Empty>No shared records yet.</Empty>}</section>
     {member&&<section className="card card-pad"><h2>Shared goals</h2>{data.goals.filter(g=>g.athlete===member&&g.visibility==="club").map(g=><div className="list-row" key={g.id}>{g.title}<strong>{formatNumber((g.progress??0)*100,1)}%</strong></div>)}<Link href="/progress" className="button">Compare training</Link></section>}
     {!recordsOnly&&!member&&club.role!=="member"&&<section className="card card-pad"><h2>Invitations</h2><p>Create a single-use link, then copy and share it with your guest. Links expire after seven days.</p>
-      <Form label="Create invitation" submit={async d=>{const result=await action<{id:string;path:string}>("invite",{recipient:value(d,"recipient")||undefined});setCopyStatus("");setInvite({id:result.id,url:new URL(result.path,window.location.href).href});}}><label>Limit to email (optional)<input type="email" name="recipient"/></label></Form>
+      <Form label="Create invitation" submit={async d=>{const result=await action<{id:string;path:string;delivery?:"sent"|"failed"}>("invite",{recipient:value(d,"recipient")||undefined});setCopyStatus("");setInvite({id:result.id,url:new URL(result.path,window.location.href).href,delivery:result.delivery});}}><label>Limit to email (optional)<input type="email" name="recipient"/></label></Form>
+      {shareableInvite?.delivery&&<p role="status" className="meta">{shareableInvite.delivery==="sent"?"Invitation email sent.":"Email delivery could not be confirmed. You can copy and share the link."}</p>}
       {shareableInvite&&<><div className="invite-link"><label>Invitation link<input readOnly value={shareableInvite.url} onFocus={e=>e.currentTarget.select()}/></label><button className="button" onClick={async()=>{
         try{await navigator.clipboard.writeText(shareableInvite.url);setCopyStatus("Link copied.");}catch{setCopyStatus("Select the invitation link to copy it manually.");}
       }}>Copy link</button></div>{copyStatus&&<p role="status" className="meta">{copyStatus}</p>}</>}
