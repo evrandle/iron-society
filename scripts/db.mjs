@@ -1,7 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
-const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+import { isProductionDeployment } from "./production-config.mjs";
 const command=process.argv[2];
+if(isProductionDeployment()&&(command==="reset"||command==="seed")){
+  throw new Error("Database reset and demo fixtures are unavailable in production.");
+}
+const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const client=await pool.connect();
 try {
   if(command==="reset") {

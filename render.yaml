@@ -1,0 +1,88 @@
+services:
+  - type: web
+    name: iron-society
+    runtime: node
+    plan: 0.5c-512mb
+    region: oregon
+    buildCommand: npm ci && npm run build
+    preDeployCommand: node scripts/production-config.mjs && npm run db:migrate
+    startCommand: npm start
+    healthCheckPath: /home
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: iron-society-db
+          property: connectionString
+      - key: IRON_DEPLOYMENT
+        value: production
+      - key: IRON_DEMO
+        value: "0"
+      - key: IRON_EMAIL_MODE
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: IRON_EMAIL_FROM
+        sync: false
+      - key: IRON_CONNECTION_KEY
+        sync: false
+      - key: IRON_COACH_JOB_TOKEN
+        generateValue: true
+      - key: IRON_CONNECTION_JOB_TOKEN
+        generateValue: true
+  - type: cron
+    name: iron-society-coaching
+    runtime: node
+    plan: 0.5c-512mb
+    region: oregon
+    schedule: "7 * * * *"
+    buildCommand: "true"
+    startCommand: node scripts/run-render-job.mjs coaching
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: IRON_JOB_URL
+        fromService:
+          name: iron-society
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: IRON_JOB_TOKEN
+        fromService:
+          name: iron-society
+          type: web
+          envVarKey: IRON_COACH_JOB_TOKEN
+  - type: cron
+    name: iron-society-strava
+    runtime: node
+    plan: 0.5c-512mb
+    region: oregon
+    schedule: "*/5 * * * *"
+    buildCommand: "true"
+    startCommand: node scripts/run-render-job.mjs strava
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: IRON_JOB_URL
+        fromService:
+          name: iron-society
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: IRON_JOB_TOKEN
+        fromService:
+          name: iron-society
+          type: web
+          envVarKey: IRON_CONNECTION_JOB_TOKEN
+
+databases:
+  - name: iron-society-db
+    plan: 0.1c-256mb
+    region: oregon
+    postgresMajorVersion: "17"
+    ipAllowList: []

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
     "build": "next build",
+    "prestart": "node scripts/production-config.mjs",
     "start": "next start --hostname 0.0.0.0",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/db.mjs migrate",
     "db:reset": "node --env-file-if-exists=.env.local scripts/db.mjs reset",
