@@ -168,6 +168,7 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await page.getByRole("button",{name:"Duplicate set"}).click();
   await page.getByRole("button",{name:"Complete set 2",exact:true}).click();
   await expect(page.getByRole("button",{name:"Uncheck set 2",exact:true})).toBeVisible();
+  await expect(page.getByText("Offline logging ready",{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Uncheck set 2",exact:true})).toBeVisible();
@@ -196,12 +197,13 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
 
 test("unsynced Finish survives cancelled sign-out and can correct a conflicting completion",async({page,browser,baseURL})=>{
   const second=await browser.newContext({baseURL});
-  const actor=await auth(second.request,"frankie@iron.example");
-  const club=actor.clubs.find(c=>c.name==="Empty Club")!.id;
+  const actor=await auth(second.request,eli);
+  const club=actor.clubs.find(c=>c.name==="Summit Athletics")!.id;
   const started=await ok<{id:string}>(mutation(second.request,"start",club,{title:"Two-device conflict",units:"imperial",operation:randomUUID(),
     exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
-  await auth(page.request,"frankie@iron.example");
+  await auth(page.request,eli);
   await page.goto(`/train/session/${started.id}`);
+  await expect(page.getByRole("heading",{name:"Two-device conflict"})).toBeVisible();
   await expect(page.getByText("Offline logging ready")).toBeVisible();
   await page.context().setOffline(true);
   await page.getByLabel("Load (lb)").fill("135");
