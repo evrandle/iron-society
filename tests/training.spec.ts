@@ -51,6 +51,20 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   } finally {
     await signedOut.close();
   }
+  const wrongAccount=await browser.newContext({baseURL});
+  try {
+    await auth(wrongAccount.request,eli);
+    const reopened=await wrongAccount.newPage();
+    await reopened.goto(join.path);
+    await expect(reopened.getByText(/unavailable or has already been used/)).toBeVisible();
+    await expect(reopened.getByRole("button",{name:"Accept invitation",exact:true})).toHaveCount(0);
+    await reopened.getByRole("button",{name:"Use a different account",exact:true}).click();
+    await expect(reopened).toHaveURL(join.path);
+    await reopened.getByRole("button",{name:"Bea Santos",exact:true}).click();
+    await expect(reopened).toHaveURL(`/home/club/${club}`);
+  } finally {
+    await wrongAccount.close();
+  }
   await page.goto(join.path);
   await expect(page.getByText("You're already a member.",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Accept invitation",exact:true})).toHaveCount(0);

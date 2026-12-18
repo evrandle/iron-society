@@ -195,7 +195,8 @@ function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bo
       event.status==="accepted"?<p>You&apos;re already a member.</p>:<p>You&apos;ve been invited to join this private athletic club.</p>}
     {event?.status==="wrong-account"?<Form label="Switch account" submit={switchAccount}/>:
       memberClub?<Link className="button button-primary" href={`/home/club/${memberClub}`}>Go to the club</Link>:
-      boot.actor?(event?.status==="available"&&<Form label="Accept invitation" submit={accept}/>):
+      boot.actor?(event?.status==="available"?<Form label="Accept invitation" submit={accept}/>:
+        result&&!result.error&&!event&&<Form label="Use a different account" submit={switchAccount}/>):
       result&&!result.error&&<SignIn boot={boot} signedIn={signInFromInvite}/>}
     {result&&!event&&<Link href="/home" className="button">Back to Iron Society</Link>}</>;
 }
