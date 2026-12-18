@@ -101,7 +101,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     const timer=setTimeout(async()=>{
       const snapshot=current.current;
       if(!snapshot?.dirty||snapshot.pending||saving.current||!navigator.onLine) return;
-      if(snapshot.draft.rows.some(row=>!row.exercise.trim()||hasBlankNumbers(row))) return;
+      if(snapshot.draft.rows.some(row=>!row.exercise.trim()||(row.done&&hasBlankNumbers(row)))) return;
       saving.current=true;
       try {
         const {version}=await api<{version:number}>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft)});
