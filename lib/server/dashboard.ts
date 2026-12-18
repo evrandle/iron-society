@@ -158,7 +158,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
         left join commitments c on c.athlete=a.id left join milestones p on p.athlete=a.id
       where m.club=$1 and m.status='active' order by a.name`,[c.id,week.start,week.end,week.date,today]),
     feed(c,null),
-    c.role==="member"?Promise.resolve({rows:[]}):db.query("select id,recipient,expires_at,revoked_at,accepted_by from invites where club=$1 order by created_at desc limit 15",[c.id]),
+    c.role==="member"?Promise.resolve({rows:[]}):db.query("select id,recipient,expires_at,expires_at<=$2 expired,revoked_at,accepted_by from invites where club=$1 order by created_at desc limit 15",[c.id,now()]),
     db.query("select draft from workouts where club=$1 and athlete=$2 and status='completed' order by performed_at desc limit 20",[c.id,c.athlete]),
     db.query(`select g.id,g.title,g.due::text,a.name host,
       (select count(*)::int from group_rsvps r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.group_workout=g.id and r.attending) attending,

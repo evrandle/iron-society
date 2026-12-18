@@ -10,7 +10,7 @@ const weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete}:{profile:Profile;club?:Club;action?:Action;onProfile:()=>Promise<unknown>;signOut:()=>Promise<void>;onLeave?:()=>Promise<void>;onDelete?:()=>Promise<void>}){
   const [error,setError]=useState("");
   return <><section className={club?"card card-pad":""}><h2>{profile.onboarded?"Your profile":"Member profile"}</h2>
-    <Form label={profile.onboarded?"Save profile":"Continue"} success="Profile saved." submit={async d=>{
+    <Form className="form profile-form" label={profile.onboarded?"Save profile":"Continue"} success="Profile saved." submit={async d=>{
       await api("profile",undefined,{name:value(d,"name"),initials:value(d,"initials"),units:value(d,"units"),timezone:value(d,"timezone"),
         days:d.getAll("days").map(Number),sharing:d.has("share")?"club":"private"});await onProfile();
     }}>
@@ -25,7 +25,8 @@ export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete
       <button className="button" onClick={()=>void api("export",club.id).then(result=>{const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="iron-society.json";a.click();URL.revokeObjectURL(url);}).catch(e=>setError(e.message))}>Export my data</button>
       <button className="button" onClick={()=>void signOut().catch(e=>setError(e.message))}>Sign out</button>
       {club.role!=="owner"&&<button className="button danger" onClick={()=>{if(confirm("Leave this club? You'll lose access to the club's training and activity."))void action?.("leave",{}).then(onLeave).catch(e=>setError(e.message));}}>Leave club</button>}
-    </div>{error&&<p role="alert" className="error">{error}</p>}</section>}
+    </div>{club.role==="owner"&&<p className="meta">To leave this club, first transfer ownership in the <Link href="/club">Clubhouse</Link>.</p>}{error&&<p role="alert" className="error">{error}</p>}</section>}
+    {!club&&<Form label="Sign out" submit={()=>signOut()}/>}
     {onDelete&&<details className="card card-pad"><summary>Delete my account</summary>
       <p>Deletion removes personal training, goals and activity, revokes sign-ins, and removes you from clubs. Transfer ownership first. Club plans others already use may be preserved as history.</p>
       <Form label="Permanently delete my account" submit={d=>value(d,"confirmation")==="DELETE"?onDelete():Promise.reject(new Error("Type DELETE to confirm."))}>
@@ -34,20 +35,29 @@ export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete
   </>;
 }
 export function Clubhouse({data,club,profile,member,action,recordsOnly=false}:{data:Dashboard;club:Club;profile:Profile;member?:string;action:Action;recordsOnly?:boolean}){
-  const [invite,setInvite]=useState(""),[error,setError]=useState("");
+  const [invite,setInvite]=useState<{id:string;url:string}|null>(null),[error,setError]=useState(""),[copyStatus,setCopyStatus]=useState("");
+  const inviteEntry=data.invites.find(item=>item.id===invite?.id);
+  const shareableInvite=invite&&!inviteEntry?.revoked_at&&!inviteEntry?.accepted_by&&!inviteEntry?.expired?invite:null;
   const selected=data.members.find(item=>item.id===member);
   if(member&&!selected)return <State title="Member unavailable"><p>This profile is not available in this club.</p><Link href="/club">Back to clubhouse</Link></State>;
   const records=member?data.records.filter(item=>item.athlete===member):data.records;
   return <>
     {!recordsOnly&&<Header kicker={member?"CLUB MEMBER":"PRIVATE ATHLETIC CLUB"} title={selected?.name??club.name} description={member?"Club-visible records and goals.":"The people putting in the work alongside you."}/>}
     {!recordsOnly&&!member&&<div className="members-grid">{data.members.map(item=><article className="card card-pad member-card" key={item.id}><div className="avatar">{item.initials||initials(item.name)}</div><h2><Link href={`/club/member/${item.id}`}>{item.name}</Link></h2><span className="tag">{item.role}</span>
-      {club.role==="owner"&&item.id!==profile.id&&<Form label="Apply" submit={d=>{const operation=value(d,"operation");return operation==="remove"&&!confirm(`Remove ${item.name} from the club?`)?Promise.resolve():action("member",{athlete:item.id,operation});}}><label>Manage role<select name="operation"><option value="member">Member</option><option value="commissioner">Commissioner</option><option value="transfer">Transfer ownership</option><option value="remove">Remove member</option></select></label></Form>}</article>)}</div>}
+      {club.role==="owner"&&item.id!==profile.id&&<Form key={item.role} label="Apply" submit={async d=>{
+        const operation=value(d,"operation");
+        if(operation==="remove"&&!confirm(`Remove ${item.name} from the club?`))return;
+        if(operation==="transfer"&&!confirm(`Transfer ownership to ${item.name}? You’ll become a commissioner.`))return;
+        await action("member",{athlete:item.id,operation});
+      }}><label>Manage role<select name="operation" required defaultValue=""><option value="" disabled>Choose an action</option><option value="member" disabled={item.role==="member"}>Make member</option><option value="commissioner" disabled={item.role==="commissioner"}>Make commissioner</option><option value="transfer">Transfer ownership</option><option value="remove">Remove member</option></select></label></Form>}</article>)}</div>}
     <section className="card card-pad"><h2>Club records</h2>{records.length?<table className="results"><thead><tr><th>Benchmark</th><th>Holder</th><th>Result</th></tr></thead><tbody>{records.map((item,i)=><tr key={i}><td>{metricName(item.metric)}<small>{item.protocol}</small></td><td>{item.name}</td><td>{display(item,profile.units)}</td></tr>)}</tbody></table>:<Empty>No shared records yet.</Empty>}</section>
     {member&&<section className="card card-pad"><h2>Shared goals</h2>{data.goals.filter(g=>g.athlete===member&&g.visibility==="club").map(g=><div className="list-row" key={g.id}>{g.title}<strong>{formatNumber((g.progress??0)*100,1)}%</strong></div>)}<Link href="/progress" className="button">Compare training</Link></section>}
-    {!recordsOnly&&!member&&club.role!=="member"&&<section className="card card-pad"><h2>Invitations</h2><p>Send a single-use link. It expires after seven days.</p>
-      <Form label="Create invitation" submit={async d=>{const result=await action<{path:string}>("invite",{recipient:value(d,"recipient")||undefined});setInvite(new URL(result.path,window.location.href).href);}}><label>Limit to email (optional)<input type="email" name="recipient"/></label></Form>
-      {invite&&<div className="invite-link"><label>Invitation link<input readOnly value={invite}/></label><button className="button" onClick={()=>void navigator.clipboard.writeText(invite).catch(()=>setError("Copy the link from the field above."))}>Copy link</button></div>}
-      {data.invites.map(item=><div className="list-row" key={item.id}><div>{item.recipient??"Anyone with the link"}<small>{item.revoked_at?"Revoked":item.accepted_by?"Accepted":`Expires ${dayLabel(item.expires_at)}`}</small></div>{!item.revoked_at&&!item.accepted_by&&<button className="button" onClick={()=>void action("revoke-invite",{id:item.id}).catch(e=>setError(e.message))}>Revoke</button>}</div>)}
+    {!recordsOnly&&!member&&club.role!=="member"&&<section className="card card-pad"><h2>Invitations</h2><p>Create a single-use link, then copy and share it with your guest. Links expire after seven days.</p>
+      <Form label="Create invitation" submit={async d=>{const result=await action<{id:string;path:string}>("invite",{recipient:value(d,"recipient")||undefined});setCopyStatus("");setInvite({id:result.id,url:new URL(result.path,window.location.href).href});}}><label>Limit to email (optional)<input type="email" name="recipient"/></label></Form>
+      {shareableInvite&&<><div className="invite-link"><label>Invitation link<input readOnly value={shareableInvite.url} onFocus={e=>e.currentTarget.select()}/></label><button className="button" onClick={async()=>{
+        try{await navigator.clipboard.writeText(shareableInvite.url);setCopyStatus("Link copied.");}catch{setCopyStatus("Select the invitation link to copy it manually.");}
+      }}>Copy link</button></div>{copyStatus&&<p role="status" className="meta">{copyStatus}</p>}</>}
+      {data.invites.map(item=><div className="list-row" key={item.id}><div>{item.recipient??"Anyone with the link"}<small>{item.revoked_at?"Revoked":item.accepted_by?"Accepted":item.expired?"Expired":`Expires ${dayLabel(item.expires_at)}`}</small></div>{!item.revoked_at&&!item.accepted_by&&!item.expired&&<button className="button" onClick={()=>void action("revoke-invite",{id:item.id}).then(()=>setInvite(current=>current?.id===item.id?null:current)).catch(e=>setError(e.message))}>Revoke</button>}</div>)}
     </section>}{error&&<p role="alert" className="error">{error}</p>}
   </>;
 }

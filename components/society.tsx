@@ -3,7 +3,7 @@ import { useCallback,useEffect,useRef,useState } from "react";
 import { usePathname } from "next/navigation";
 import { DateTime } from "luxon";
 import { api,APIError,local,navigate } from "@/lib/client";
-import type { Action,Bootstrap,Club,Dashboard } from "@/lib/view";
+import type { Action,Bootstrap,Club,Dashboard,InvitationPreview } from "@/lib/view";
 import { Form,Header,Icon,initials,Link,State,value } from "./common";
 import { Calendar,Home } from "./clubhouse";
 import { Train } from "./plans";
@@ -15,7 +15,7 @@ export default function Society(){
   const path=usePathname();
   const selected=path.split("/")[1]||"home";
   const workoutId=path.match(/^\/train\/session\/([\w-]+)$/)?.[1];
-  const invite=selected==="invite"?path.split("/")[2]:undefined;
+  const invite=selected==="invite"?path.split("/")[2]??"":undefined;
   const [boot,setBoot]=useState<Bootstrap|null>(null),[clubId,setClubId]=useState(""),[snapshot,setData]=useState<{scope:string;data:Dashboard}|null>(null);
   const [previousHomeClub,setPreviousHomeClub]=useState<string>();
   const [error,setError]=useState<Error|null>(null),[startWeek,setWeek]=useState(""),[more,setMore]=useState(false),[offline,setOffline]=useState(false);
@@ -23,7 +23,16 @@ export default function Society(){
   const [workoutRoute,setWorkoutRoute]=useState<{id:string;club?:Club;error?:string}|null>(null);
   const [retrying,setRetrying]=useState(false);
   const latestRequest=useRef(0);
-  const reloadBoot=useCallback(async()=>{const next=await api<Bootstrap>("bootstrap");setBoot(next);return next;},[]);
+  const reloadBoot=useCallback(async()=>{
+    const next=await api<Bootstrap>("bootstrap");
+    const remembered=next.actor&&sessionStorage.getItem("iron-club");
+    if(remembered)setClubId(current=>current||remembered);
+    setBoot(next);
+    return next;
+  },[]);
+  useEffect(()=>{
+    if(clubId)sessionStorage.setItem("iron-club",clubId);
+  },[clubId]);
   useEffect(()=>{
     let live=true;
     Promise.resolve().then(reloadBoot).catch(async(e)=>{
@@ -57,9 +66,11 @@ export default function Society(){
     if(homeClub)setClubId(homeClub);
   }
   const currentClub=boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
-  const club=sessionRoute?.club??currentClub;
-  const scope=club?.id;
+  const activeClub=sessionRoute?.club??currentClub;
+  const scope=activeClub?.id;
   const data=snapshot?.scope===scope?snapshot?.data??null:null;
+  const role=data?.members.find(item=>item.id===actorId)?.role;
+  const club=activeClub&&role?{...activeClub,role}:activeClub;
   const calendarWeek=selected==="calendar"?startWeek:"";
   const refresh=useCallback(async()=>{
     if(!scope) return;
@@ -81,16 +92,23 @@ export default function Society(){
     return()=>{active=false;clearInterval(interval);window.removeEventListener("online",load);};
   },[refresh,scope]);
   async function retry(){setRetrying(true);try{await refresh();}catch(e){setError(e as Error);}finally{setRetrying(false);}}
-  const action:Action=async(name,body)=>{const result=await api(name,scope,body);void refresh().catch(setError);return result as never;};
-  async function clearSession(){
-    await api("logout",undefined,{});await local("clear");latestRequest.current++;
-    setCached(null);setData(null);setClubId("");setError(null);await reloadBoot();navigate("/home");
+  const action:Action=async(name,body)=>{const result=await api(name,scope,body);if(name!=="leave")void refresh().catch(setError);return result as never;};
+  function selectClub(id:string){
+    if(!id)sessionStorage.removeItem("iron-club");
+    setClubId(id);
+    if(id!==scope){latestRequest.current++;setData(null);setError(null);setWeek("");}
   }
-  async function signOut(){
+  function switchClub(id:string){selectClub(id);setMore(false);navigate("/home");}
+  async function clearSession(destination="/home"){
+    await api("logout",undefined,{});await local("clear");
+    setCached(null);selectClub("");setMore(false);await reloadBoot();
+    if(path!==destination)navigate(destination);
+  }
+  async function signOut(destination="/home"){
     const drafts=await local<LocalWorkout[]>("all").catch(()=>undefined);
     if(drafts?.some(item=>item.dirty||item.pending)&&
         !confirm("Some workout changes have not synced. Cancel and reopen the workout to sync them, or continue to sign out and discard the local changes."))return;
-    await clearSession();
+    await clearSession(destination);
   }
   async function deleteAccount(){await api("delete-account",undefined,{confirmation:"DELETE"});await clearSession();}
   async function start(title:string,occurrence?:string,options?:object){
@@ -101,11 +119,12 @@ export default function Society(){
   if(!boot&&cached&&workoutId&&profile) return <main className="offline-shell"><WorkoutEditor key={workoutId} id={workoutId} club={cached.club} profile={profile} latest={{}} refresh={async()=>{await reloadBoot();}} today={cached.workout.local_date} initial={cached}/></main>;
   if(!boot&&offline) return <main className="auth"><State title="You're offline"><p>Reconnect to browse the clubhouse.</p>{cached&&<Link href={`/train/session/${cached.workout.id}`} className="button button-primary">Return to active workout</Link>}<button className="button" onClick={()=>window.location.reload()}>Try again</button></State></main>;
   if(!boot) return <main className="auth"><State title={error?"Could not reach the clubhouse":"Opening the clubhouse…"}>{error&&<button className="button" onClick={()=>window.location.reload()}>Try again</button>}</State></main>;
-  if(invite) return <Gate><Invite token={invite} boot={boot} signedIn={reloadBoot} selectClub={setClubId} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});setClubId(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
+  if(invite!==undefined) return <Gate><Invite key={invite} token={invite} boot={boot} signedIn={reloadBoot} switchAccount={()=>signOut(path)} accept={async()=>{const result=await api<{id:string}>("accept-invite",undefined,{token:invite});selectClub(result.id);await reloadBoot();navigate("/home");}}/></Gate>;
   if(!profile) return <Gate><SignIn boot={boot} signedIn={reloadBoot}/></Gate>;
   const canDelete=!boot.demoAthletes.some(account=>account.email===profile.email);
   if(!profile.onboarded) return <Gate><h1>Make yourself at home.</h1><p>Tell your club what to call you. Sensitive training details stay private.</p><Settings profile={profile} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined}/></Gate>;
-  if(!club) return <Gate><Header kicker="MEMBER SETUP" title="Start a club." description="Create a private space, or open an invitation link from a friend."/><Form label="Create my club" submit={async data=>{const result=await api<{id:string}>("create-club",undefined,{name:value(data,"name"),timezone:profile.timezone});setClubId(result.id);await reloadBoot();}}><label>Club name<input name="name" required maxLength={70}/></label></Form><button className="button" onClick={()=>void signOut()}>Sign out</button></Gate>;
+  if(!club&&workoutId) return <Gate><State title={sessionRoute?.error?"Workout unavailable":"Opening your workout…"}>{sessionRoute?.error&&<><p>{sessionRoute.error}</p><Link href="/home" className="button">Back to Iron Society</Link></>}</State></Gate>;
+  if(!club) return <Gate><Header kicker="MEMBER SETUP" title="Start a club." description="Create a private space, or open an invitation link from a friend."/><Form label="Create my club" submit={async data=>{const result=await api<{id:string}>("create-club",undefined,{name:value(data,"name"),timezone:profile.timezone});selectClub(result.id);await reloadBoot();}}><label>Club name<input name="name" required maxLength={70}/></label></Form><Form label="Sign out" submit={()=>signOut()}/></Gate>;
   const running=data?.running;
   const staleProgress=selected==="progress"&&data&&error&&!(error instanceof APIError&&[401,403,404].includes(error.status));
   const retryButton=<button className="button" disabled={retrying} onClick={()=>void retry()}>{retrying?"Retrying…":"Try again"}</button>;
@@ -113,7 +132,7 @@ export default function Society(){
   return <div className="layout">
     <aside className="sidebar">
       <Link href="/home" className="brand"><Badge/><span>IRON<br/>SOCIETY<small>ATHLETIC CLUB</small></span></Link>
-      <label className="club-select"><span>YOUR CLUB</span><select aria-label="Switch club" value={club.id} onChange={e=>{latestRequest.current++;setClubId(e.target.value);setData(null);setError(null);setWeek("");navigate("/home");}}>{boot.clubs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label className="club-select"><span>YOUR CLUB</span><select aria-label="Switch club" value={club.id} onChange={e=>switchClub(e.target.value)}>{boot.clubs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <div className="rail-label">CLUBHOUSE</div>
       <nav aria-label="Primary">{links.map(([url,label])=><Link key={url} active={selected===url} className="navlink" href={`/${url}`}><Icon name={url}/>{label}</Link>)}</nav>
       <Link className="rail-start" href={activeHref}><Icon name={running?"train":"plus"}/>{running?"Resume workout":"Start workout"}</Link>
@@ -130,14 +149,14 @@ export default function Society(){
          selected==="train"?<Train key={club.id} club={club.id} data={data} profile={profile} action={action} start={start}/>:
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
          selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
-         selected==="club"?<Clubhouse data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
-         selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings profile={profile} club={club} action={action} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{setData(null);setClubId("");await reloadBoot();navigate("/home");}}/></>:
+         selected==="club"?<Clubhouse key={club.id} data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
+         selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
          selected==="compete"?<><Header kicker="CLUB RECORDS" title="Compete" description="Shared personal bests, ranked within your club."/><Clubhouse data={data} profile={profile} club={club} action={action} recordsOnly/></>:
          <Home data={data} club={club} profile={profile} action={action} start={start}/>}
       </main>
       {offline&&<aside className="offline-flag">Offline · Workout drafts are kept on this device</aside>}
     </div>
-    {more&&<nav className="more-menu" aria-label="More pages">{links.slice(4).map(([url,label])=><div key={url} onClick={()=>setMore(false)}><Link active={selected===url} href={`/${url}`}><Icon name={url}/>{label}</Link></div>)}{boot.clubs.length>1&&<label>Switch club<select value={club.id} onChange={e=>{latestRequest.current++;setMore(false);setClubId(e.target.value);setData(null);setWeek("");navigate("/home");}}>{boot.clubs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</nav>}
+    {more&&<nav className="more-menu" aria-label="More pages">{links.slice(4).map(([url,label])=><Link key={url} href={`/${url}`} active={selected===url} onNavigate={()=>setMore(false)}><Icon name={url}/>{label}</Link>)}{boot.clubs.length>1&&<label>Switch club<select value={club.id} onChange={e=>switchClub(e.target.value)}>{boot.clubs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</nav>}
     <nav className="bottomnav" aria-label="Mobile navigation">{links.slice(0,4).map(([url,label])=><Link key={url} active={selected===url} href={`/${url}`}><Icon name={url}/>{label}</Link>)}<button aria-expanded={more} onClick={()=>setMore(!more)}><Icon name={more?"close":"more"}/>More</button></nav>
   </div>;
 }
@@ -151,18 +170,26 @@ function SignIn({boot,signedIn}:{boot:Bootstrap;signedIn:()=>Promise<unknown>}){
     {boot.demo&&<div className="demo-picker"><span className="eyebrow">DEMO MODE · FICTIONAL ACCOUNTS</span><div>{boot.demoAthletes.map(athlete=><button className="button" key={athlete.email} disabled={busy} onClick={()=>void demo(athlete.email)}>{athlete.name}</button>)}</div></div>}
     {!boot.demo&&!boot.sandbox&&<State title="Sign-in unavailable"><p>Ask your club owner to enable email delivery.</p></State>}{error&&<p role="alert" className="error">{error}</p>}</>;
 }
-type InvitePreview={name:string;expires_at:string;memberClub:string|null};
-function Invite({token,boot,signedIn,accept,selectClub}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;accept:()=>Promise<void>;selectClub:(id:string)=>void}) {
-  const [event,setEvent]=useState<InvitePreview|null|undefined>(undefined),[error,setError]=useState("");
+function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;switchAccount:()=>Promise<void>;accept:()=>Promise<void>}) {
   const actorId=boot.actor?.id;
+  const [preview,setPreview]=useState<{actorId:string|undefined;event:InvitationPreview|null;error?:string}>();
   useEffect(()=>{
     let active=true;
-    api<InvitePreview|null>("invite",undefined,undefined,{token}).then(result=>{if(active)setEvent(result);}).catch(e=>{if(active)setError(e.message);});
+    api<InvitationPreview|null>("invite",undefined,undefined,{token}).then(event=>{
+      if(active)setPreview({actorId,event});
+    }).catch(e=>{if(active)setPreview({actorId,event:null,error:e.message});});
     return()=>{active=false;};
   },[token,actorId]);
-  return <><div className="eyebrow">CLUB INVITATION</div><h1>{event?.name??"Your invitation"}</h1>{event?.memberClub?<p>You&apos;re already a member.</p>:
-    event?<p>You&apos;ve been invited to join this private athletic club.</p>:<p>{event===undefined?"Checking the invitation…":"This invitation is unavailable or has already been used."}</p>}
-    {event?.memberClub?<Link className="button button-primary" href={`/home/club/${event.memberClub}`} onNavigate={()=>selectClub(event.memberClub!)}>Go to the club</Link>:
-      boot.actor?event&&<Form label="Accept invitation" submit={accept}/>:<SignIn boot={boot} signedIn={signedIn}/>}
-    {error&&<p role="alert" className="error">{error}</p>}</>;
+  const result=preview?.actorId===actorId?preview:undefined;
+  const event=result?.event;
+  const memberClub=event?.memberClub;
+  return <><div className="eyebrow">CLUB INVITATION</div><h1>{event?.name??"Your invitation"}</h1>
+    {!result?<p role="status">Checking the invitation…</p>:result.error?<p role="alert" className="error">{result.error}</p>:
+      !event?<p>This invitation is unavailable or has already been used. Ask a club owner or commissioner for a new link.</p>:
+      event.status==="wrong-account"?<p>This invitation was sent to a different email address. Switch accounts to continue.</p>:
+      event.status==="accepted"?<p>You&apos;re already a member.</p>:<p>You&apos;ve been invited to join this private athletic club.</p>}
+    {event?.status==="wrong-account"?<Form label="Switch account" submit={switchAccount}/>:
+      memberClub?<Link className="button button-primary" href={`/home/club/${memberClub}`}>Go to the club</Link>:
+      event?.status==="available"&&(boot.actor?<Form label="Accept invitation" submit={accept}/>:<SignIn boot={boot} signedIn={signedIn}/>)}
+    {result&&!event&&<Link href="/home" className="button">Back to Iron Society</Link>}</>;
 }

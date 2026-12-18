@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db, now, Problem, transaction } from "./db";
 import { digest, throttle, token } from "./auth";
 import { sharing, units, uuid } from "../training";
+import type { InvitationPreview } from "../view";
 
 export type ClubContext = { id:string; name:string; timezone:string; role:"owner"|"commissioner"|"member"; athlete:string };
 const timezone = z.string().max(80).refine((zone) => {
@@ -33,13 +34,15 @@ export async function createClub(athlete: string,input:z.infer<typeof clubInput>
     return club;
   });
 }
-export async function previewInvite(raw:string,athlete?:string) {
-  const {rows:[invite]}=await db.query<{name:string;expires_at:string;memberClub:string|null}>(
-    `select c.name,i.expires_at,case when m.athlete is not null then c.id end "memberClub"
-     from invites i join clubs c on c.id=i.club
-     left join memberships m on m.club=i.club and m.athlete=i.accepted_by and m.athlete=$3 and m.status='active'
-     where i.digest=$1 and (m.athlete is not null or (i.revoked_at is null and i.accepted_by is null and i.expires_at>$2))`,[digest(raw),now(),athlete??null]);
-  return invite??null;
+export async function previewInvite(raw:string,actor:{id:string;email:string}|null):Promise<InvitationPreview|null> {
+  const {rows:[invite]}=await db.query<{name:string;club:string;recipient:string|null;accepted_by:string|null;expires_at:Date}>(
+    `select c.name,c.id club,i.recipient,i.accepted_by,i.expires_at from invites i join clubs c on c.id=i.club
+     where i.digest=$1 and ((i.revoked_at is null and i.accepted_by is null and i.expires_at>$2)
+       or (i.accepted_by=$3 and exists(select 1 from memberships m where m.club=i.club and m.athlete=$3 and m.status='active')))`,
+    [digest(raw),now(),actor?.id??null]);
+  if(!invite)return null;
+  const status=invite.accepted_by?"accepted":actor&&invite.recipient&&invite.recipient!==actor.email?"wrong-account":"available";
+  return {name:invite.name,status,expires_at:invite.expires_at.toISOString(),memberClub:status==="accepted"?invite.club:null};
 }
 export async function createInvite(context:ClubContext,recipient?:string) {
   if(context.role==="member") throw new Problem(403,"Only an owner or commissioner can invite members.");
