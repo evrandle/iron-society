@@ -87,7 +87,7 @@ function totals(rows:Workout[]){
 async function facts(c:Club,start:DateTime,end:DateTime){
   const [week,prior,next]=await Promise.all([workouts(c,null,start,end),workouts(c,null,start.minus({weeks:1}),start),
     db.query<{name:string;date:string}>(`select name,starts::text date from club_events where club=$1 and ends >= $2
-      order by starts,id limit 1`,[c.id,local(c).toISODate()])]);
+      order by starts,id limit 1`,[c.id,end.toISODate()])]);
   const previous=new Map(ranked(totals(prior),p=>p.count).map(p=>[p.id,p]));
   const board=ranked(totals(week),p=>p.count).map(p=>({...p,prior:previous.get(p.id)?.count??0,priorRank:previous.get(p.id)?.rank??null}));
   const spotlight=week.reduce<Workout|null>((top,w)=>!top||w.miles>top.miles?w:top,null);

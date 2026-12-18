@@ -28,8 +28,8 @@ test("M4.1: delivery is unique, no-key reports fall back, and private facts neve
   const address=provider.address()!;
   if(typeof address==="string")throw new Error("Expected TCP listener.");
   const port=address.port;
-  const preview=(key:string)=>spawn(process.execPath,[require.resolve("next/dist/bin/next"),"start","--hostname","127.0.0.1","--port","0"],{
-    env:{...process.env,DATABASE_URL:database,IRON_DEMO:"1",IRON_CLOCK:"2026-12-21T19:00:00Z",IRON_COACH_JOB_TOKEN:"test-job",
+  const preview=(key:string,clock="2026-12-21T19:00:00Z")=>spawn(process.execPath,[require.resolve("next/dist/bin/next"),"start","--hostname","127.0.0.1","--port","0"],{
+    env:{...process.env,DATABASE_URL:database,IRON_DEMO:"1",IRON_CLOCK:clock,IRON_COACH_JOB_TOKEN:"test-job",
       IRON_COACH_AI_ENDPOINT:`http://127.0.0.1:${port}`,IRON_COACH_AI_KEY:key,IRON_COACH_AI_MODEL:"fixture"},stdio:["ignore","pipe","pipe"],
   });
   const ready=(server:ReturnType<typeof preview>)=>new Promise<string>((resolve,reject)=>{
@@ -44,7 +44,7 @@ test("M4.1: delivery is unique, no-key reports fall back, and private facts neve
     server.once("exit",code=>reject(new Error(`Coaching preview exited (${code}): ${output}`)));
   });
   const db=new pg.Client({connectionString:database});
-  const withKey=preview("fixture-key"),withoutKey=preview("");
+  const withKey=preview("fixture-key"),withoutKey=preview("","2026-12-23T19:00:00Z");
   const contexts:Awaited<ReturnType<typeof playwright.request.newContext>>[]=[];
   try{
     const [baseURL,fallbackURL]=await Promise.all([ready(withKey),ready(withoutKey),db.connect()]);
@@ -85,6 +85,9 @@ test("M4.1: delivery is unique, no-key reports fall back, and private facts neve
     expect((await read<CoachingView>(api(ownerNoKey,`coaching?week=${fallbackWeek}`))).bulletin?.mode).toBe("template");
     expect(providerLogs).toHaveLength(0);
     const week="2026-12-14";
+    await db.query(`insert into club_events(club,author,name,kind,starts,ends,rules) values
+      ($1,$2,'Featured event','challenge','2026-12-21','2026-12-22','{}'),
+      ($1,$2,'Following event','challenge','2026-12-24','2026-12-25','{}')`,[club,owner.id]);
     const job=()=>owner.context.post("/api/coaching-job",{headers:{authorization:"Bearer test-job"}});
     expect((await read<{delivered:number}>(job())).delivered).toBeGreaterThan(0);
     expect(await read(job())).toEqual({delivered:0});
@@ -102,6 +105,8 @@ test("M4.1: delivery is unique, no-key reports fall back, and private facts neve
     expect(await reports()).toEqual(filled);
     const report=await read<CoachingView>(api(owner,"coaching"));
     expect(report.bulletin).toMatchObject({workouts:2,mode:"provider",title:"Another week in the books"});
+    expect(report.bulletin?.upcoming).toEqual({name:"Featured event",date:"2026-12-21"});
+    expect((await read<CoachingView>(api(ownerNoKey,`coaching?week=${week}`))).bulletin).toEqual(report.bulletin);
     const {rows:[delivery]}=await db.query("select sources,delivered_at from coaching_reports where club=$1 and week=$2",[club,week]);
     expect(delivery.sources).toContain(memberShared);
     expect(delivery.sources).not.toContain(privateWorkout);

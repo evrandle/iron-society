@@ -72,18 +72,20 @@ test("Friday adherence credits a Thursday workout rescheduled and completed on F
   }finally{await db.end();}
 });
 
-test("old bulletins skip ended events when displaying the next event",async({request})=>{
+test("old bulletins select the first event not yet ended at the report cutoff",async({request})=>{
   const {club,athlete,today,get,post}=await clubFor(request);
   const day=DateTime.fromISO(today,{zone:"UTC"}),week=day.startOf("week").minus({weeks:3}).toISODate()!;
-  const ended=day.minus({weeks:1}).toISODate()!,next=day.plus({days:2}).toISODate()!;
+  const cutoff=DateTime.fromISO(week).plus({weeks:1});
+  const ended=cutoff.minus({days:1}).toISODate()!,ongoing=cutoff.minus({days:2}).toISODate()!,next=day.plus({days:2}).toISODate()!;
   const db=new pg.Client({connectionString:database});
   await db.connect();
   try{
     await db.query(`insert into club_events(club,author,name,kind,starts,ends,rules) values
-      ($1,$2,'Already finished','challenge',$3,$3,'{}'),
-      ($1,$2,'Next club event','challenge',$4,$4,'{}')`,[club,athlete,ended,next]);
+      ($1,$2,'Already finished','challenge',$3::date-7,$3,'{}'),
+      ($1,$2,'Still active at the cutoff','challenge',$4,$4::date+4,'{}'),
+      ($1,$2,'Later club event','challenge',$5,$5,'{}')`,[club,athlete,ended,ongoing,next]);
     await read(post("coaching-publish",{week}));
-    expect((await read<CoachingView>(get(`coaching?week=${week}`))).bulletin?.upcoming).toEqual({name:"Next club event",date:next});
+    expect((await read<CoachingView>(get(`coaching?week=${week}`))).bulletin?.upcoming).toEqual({name:"Still active at the cutoff",date:ongoing});
   }finally{await db.end();}
 });
 
