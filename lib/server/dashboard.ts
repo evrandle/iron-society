@@ -179,10 +179,10 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       (select attending from group_rsvps r where r.group_workout=g.id and r.athlete=$2) my_rsvp,
       (select coalesce(jsonb_agg(jsonb_build_object('id',aa.id,'name',aa.name,'attending',r.attending,
         'result',case when w.id is not null then jsonb_build_object('id',w.id,'volume_g',w.volume_g::text,'distance_mm',w.distance_mm::text,
-          'visibility',w.visibility,'units',w.draft->>'units','rows',(select coalesce(jsonb_agg(jsonb_build_object(
+          'visibility',w.visibility) || case when w.athlete=$2 then jsonb_build_object('units',w.draft->>'units','rows',(select coalesce(jsonb_agg(jsonb_build_object(
             'id',s->'id','exercise',s->'exercise','kind',s->'kind','load',s->'load','reps',s->'reps',
             'distance',s->'distance','seconds',s->'seconds') order by pos),'[]')
-          from jsonb_array_elements(w.draft->'rows') with ordinality sets(s,pos) where s->'done'='true'::jsonb)) end)
+          from jsonb_array_elements(w.draft->'rows') with ordinality sets(s,pos) where s->'done'='true'::jsonb)) else '{}'::jsonb end end)
         order by aa.name,aa.id),'[]')
         from group_rsvps r join athletes aa on aa.id=r.athlete
         join memberships rm on (rm.club,rm.athlete)=(r.club,r.athlete) and rm.status='active'

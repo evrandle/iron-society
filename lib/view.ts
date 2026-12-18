@@ -9,9 +9,9 @@ export type Plan={id:string;plan:string;title:string;author:string;version:numbe
 export type Template={id:string;athlete:string;name:string;visibility:Profile["sharing"];version:number;favorite:boolean;exercises:Exercise[];input_units:Draft["units"]};
 export type Meetup={id:string;title:string;due:string;host:string;attending:number;my_rsvp:boolean|null;mine:boolean;
   workout:{kind:"template"|"plan";id:string|null;name:string}|null;
-  attendees:{id:string;name:string;attending:boolean;result:Pick<Workout,"id"|"volume_g"|"distance_mm"|"visibility">&{
-    units:Draft["units"];rows:Pick<SetRow,"id"|"exercise"|"kind"|"load"|"reps"|"distance"|"seconds">[];
-  }|null}[]};
+  attendees:{id:string;name:string;attending:boolean;result:Pick<Workout,"id"|"volume_g"|"distance_mm"|"visibility">&(
+    {units:Draft["units"];rows:Pick<SetRow,"id"|"exercise"|"kind"|"load"|"reps"|"distance"|"seconds">[]}
+    | {units?:never;rows?:never})|null}[]};
 export type Workout={id:string;title:string;local_date:string;visibility:Profile["sharing"];volume_g:string;distance_mm:string};
 export type WorkoutHistory={items:Workout[];next:string|null};
 export type FullWorkout=Workout&{club:string;athlete:string;version:number;status:"active"|"completed";draft:Draft;started_at:string;finished_at:string|null;occurrence:string|null;milestones?:string[];private_provider?:"strava"|"apple-health"|null};

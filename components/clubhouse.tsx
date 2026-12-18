@@ -157,7 +157,7 @@ function MeetupCard({meetup,data,profile,action,onError}:{meetup:Meetup;data:Das
     {meetup.attendees.length>0&&<ul>{meetup.attendees.map(({id,name,result})=><li key={id}>{name}{result&&<>
       {" · "}{resultTotals(result,profile)||"Workout completed"}{id===profile.id&&<> · {result.visibility==="private"?"Only you can see this result":"Shared with the club"}
         {" · "}<Link href={`/train/session/${result.id}`}>View your workout</Link></>}
-      {result.rows.length>0&&<details><summary>Logged results · {name}</summary><ul>{result.rows.map(row=><li key={row.id}>{row.exercise} · {row.kind==="strength"?
+      {result.rows&&result.rows.length>0&&<details><summary>Logged results · {name}</summary><ul>{result.rows.map(row=><li key={row.id}>{row.exercise} · {row.kind==="strength"?
         `${row.reps} reps at ${formatTrainingLoad(Number(row.load),result.units)}`:
         `${row.distance} ${result.units==="metric"?"km":"mi"} in ${formatTime(Number(row.seconds))}`}</li>)}</ul></details>}
     </>}</li>)}</ul>}

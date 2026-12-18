@@ -273,7 +273,9 @@ test("group workout RSVPs keep one scaled personal session and the feed groups o
   expect(shared).toHaveLength(1);
   expect(shared[0].group?.results.map(result=>result.id).sort()).toEqual([a.id,b.id].sort());
   const sharedMeetup=await getMeetup(owner);
-  expect(sharedMeetup?.attendees[1].result).toMatchObject({id:b.id,visibility:"club",rows:[{exercise:"Bench press",load:170,reps:5}]});
+  expect(sharedMeetup?.attendees[1].result).toMatchObject({id:b.id,visibility:"club"});
+  expect(sharedMeetup?.attendees[1].result).not.toHaveProperty("rows");
+  expect((await getMeetup(member))?.attendees[1].result).toMatchObject({rows:[{exercise:"Bench press",load:170,reps:5}]});
   expect(JSON.stringify(sharedMeetup)).not.toContain("Not a club note");
   await page.goto(`/home/club/${club}`);
   const post=page.getByRole("article").filter({has:page.getByRole("heading",{name:title})});
