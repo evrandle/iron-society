@@ -1,7 +1,8 @@
 import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import sharp from "sharp";
-import type { Photo } from "../lib/server/club-history";
+import type { PhotoPage } from "../lib/server/club-history";
 import type { TraditionsView } from "../lib/server/traditions";
 import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
 
@@ -67,8 +68,8 @@ test("team dispute, private recap and signed photo vault, and installable quick 
     const upload={takenOn:today,caption:"Test progress photo",data:image.toString("base64")};
     expect((await post(other,"upload-photo",{...upload,data:"dGV4dA=="})).status()).toBe(400);
     const {id:photo}=await read<{id:string}>(post(other,"upload-photo",upload));
-    expect(await read(get(owner,"progress-photos"))).toEqual([]);
-    const [owned]=await read<Photo[]>(get(other,"progress-photos"));
+    expect(await read(get(owner,"progress-photos"))).toEqual({items:[],next:null});
+    const {items:[owned]}=await read<PhotoPage>(get(other,"progress-photos"));
     expect(owned).toMatchObject({id:photo,visibility:"private"});
     expect((await owner.get(owned.url)).status()).toBe(404);
     expect((await post(owner,"change-photo",{id:photo,visibility:"club"})).status()).toBe(404);
@@ -77,7 +78,7 @@ test("team dispute, private recap and signed photo vault, and installable quick 
     expect(ownPixels.headers()["cache-control"]).toContain("no-store");
     expect((await sharp(await ownPixels.body()).metadata()).exif).toBeUndefined();
     await read(post(other,"change-photo",{id:photo,visibility:"club"}));
-    const [clubPhoto]=await read<Photo[]>(get(owner,"progress-photos"));
+    const {items:[clubPhoto]}=await read<PhotoPage>(get(owner,"progress-photos"));
     expect((await owner.get(clubPhoto.url)).ok()).toBe(true);
     await read(post(other,"change-photo",{id:photo,visibility:"private"}));
     expect((await owner.get(clubPhoto.url)).status()).toBe(404);
@@ -103,4 +104,42 @@ test("team dispute, private recap and signed photo vault, and installable quick 
     await expect(page.getByRole("heading",{name:"Next milestone"})).toBeVisible();
     await expect(page.getByText(/Forge team relay/)).toBeVisible();
   }finally{await other.dispose();}
+});
+
+test("owner can find, privatize and delete a photo beyond the first page",async({page})=>{
+  const owner=page.request;
+  await read(owner.post("/api/demo-login",{data:{email:"eli@iron.example"}}));
+  const {id:club}=await read<{id:string}>(owner.post("/api/create-club",{data:{name:`Photos ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const {today}=await read<Dashboard>(owner.get(`/api/dashboard?club=${club}`));
+  const image=await sharp({create:{width:2,height:2,channels:3,background:"#123b30"}}).jpeg().toBuffer();
+  const upload=(caption:string,takenOn:string)=>read<{id:string}>(owner.post(`/api/upload-photo?club=${club}`,{data:{caption,takenOn,data:image.toString("base64")}}));
+  const old=await upload("Old progress photo","2020-01-01");
+  await read(owner.post(`/api/change-photo?club=${club}`,{data:{id:old.id,visibility:"club"}}));
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+  await db.connect();
+  try{
+    await db.query(`insert into progress_photos(club,athlete,caption,pixels,taken_on)
+      select p.club,p.athlete,'Newer photo '||n,p.pixels,$3
+      from progress_photos p cross join generate_series(1,61) n where p.club=$1 and p.id=$2`,[club,old.id,today]);
+  }finally{await db.end();}
+  const url=`/api/progress-photos?club=${club}`;
+  expect((await owner.get(`${url}&cursor=invalid`)).status()).toBe(400);
+  const first=await read<PhotoPage>(owner.get(url));
+  expect(first.items).toHaveLength(60);
+  const next=await read<PhotoPage>(owner.get(`${url}&cursor=${first.next}`));
+  expect(new Set([...first.items,...next.items].map(p=>p.id)).size).toBe(62);
+  expect(next.items.at(-1)?.id).toBe(old.id);
+  expect(next.next).toBeNull();
+  await page.goto(`/home/club/${club}`);
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Compete",exact:true}).click();
+  await page.getByRole("button",{name:"Traditions",exact:true}).click();
+  const photo=page.locator("figure").filter({has:page.getByText(/^Old progress photo ·/)});
+  await expect(photo).toHaveCount(0);
+  await page.getByRole("button",{name:"Load older photos"}).click();
+  await photo.getByRole("button",{name:"Make photo private"}).click();
+  await expect(photo.getByRole("button",{name:"Share to club"})).toBeVisible();
+  page.once("dialog",dialog=>dialog.accept());
+  await photo.getByRole("button",{name:"Delete photo"}).click();
+  await expect(photo).toHaveCount(0);
+  expect((await read<PhotoPage>(owner.get(`${url}&cursor=${first.next}`))).items.map(p=>p.id)).not.toContain(old.id);
 });

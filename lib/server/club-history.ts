@@ -19,13 +19,22 @@ const hidden=()=>new Problem(404,"Photo not found.");
 const signature=(session:string,c:ClubContext,id:string,expires:number)=>
   createHmac("sha256",session).update(`${c.id}:${c.athlete}:${id}:${expires}`).digest("hex");
 
-export async function progressPhotos(c:ClubContext,session:string){
+const photoCursor=z.object({date,id:uuid});
+export async function progressPhotos(c:ClubContext,session:string,cursor:string|null){
+  let marker:z.infer<typeof photoCursor>|null=null;
+  if(cursor!==null){
+    try{marker=photoCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString()));}
+    catch{throw new Problem(400,"Invalid photo vault cursor.");}
+  }
   const {rows}=await db.query<{id:string;athlete:string;name:string;caption:string;taken_on:string;visibility:"private"|"club"}>(
     `select p.id,p.athlete,a.name,p.caption,p.taken_on::text,p.visibility from progress_photos p
     join memberships m on (m.club,m.athlete)=(p.club,p.athlete) and m.status='active' join athletes a on a.id=p.athlete
-    where p.club=$1 and (p.athlete=$2 or p.visibility='club') order by p.taken_on desc,p.id limit 60`,[c.id,c.athlete]);
+    where p.club=$1 and (p.athlete=$2 or p.visibility='club') and ($3::date is null or (p.taken_on,p.id)<($3,$4::uuid))
+    order by p.taken_on desc,p.id desc limit 61`,[c.id,c.athlete,marker?.date??null,marker?.id??null]);
   const expires=+now()+5*60_000;
-  return rows.map(p=>({...p,url:`/api/photo?club=${c.id}&id=${p.id}&expires=${expires}&signature=${signature(session,c,p.id,expires)}`}));
+  const last=rows[59];
+  return {items:rows.slice(0,60).map(p=>({...p,url:`/api/photo?club=${c.id}&id=${p.id}&expires=${expires}&signature=${signature(session,c,p.id,expires)}`})),
+    next:rows.length>60?Buffer.from(JSON.stringify({date:last.taken_on,id:last.id})).toString("base64url"):null};
 }
 export async function photoPixels(c:ClubContext,session:string,id:string,expires:number,sig:string){
   if(expires<+now()||!/^[a-f0-9]{64}$/.test(sig)||!timingSafeEqual(Buffer.from(sig),Buffer.from(signature(session,c,id,expires))))throw hidden();
@@ -78,4 +87,4 @@ export async function recapShareCard(c:ClubContext,input:z.infer<typeof recapSha
 }
 export type Recap=Awaited<ReturnType<typeof annualRecap>>;
 export type RecapCard=Awaited<ReturnType<typeof recapShareCard>>;
-export type Photo=Awaited<ReturnType<typeof progressPhotos>>[number];
+export type PhotoPage=Awaited<ReturnType<typeof progressPhotos>>;

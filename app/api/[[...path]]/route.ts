@@ -112,7 +112,7 @@ async function run(request:NextRequest) {
       if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
       if(action==="traditions") return reply(await clubTraditions(c));
       if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
-      if(action==="progress-photos") return reply(await progressPhotos(c,session!));
+      if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor")));
       if(action==="photo") return new NextResponse(await photoPixels(c,session!,uuid.parse(query.get("id")),
         z.coerce.number().int().positive().parse(query.get("expires")),query.get("signature")??""),
         {headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});

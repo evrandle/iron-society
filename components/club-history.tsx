@@ -1,7 +1,7 @@
 "use client";
 import { useCallback,useEffect,useState } from "react";
 import { api } from "@/lib/client";
-import type { Photo,Recap,RecapCard } from "@/lib/server/club-history";
+import type { PhotoPage,Recap,RecapCard } from "@/lib/server/club-history";
 import type { CompetitionView } from "@/lib/server/competition";
 import type { TraditionsView } from "@/lib/server/traditions";
 import type { Club,Dashboard } from "@/lib/view";
@@ -55,12 +55,29 @@ function encode(file:File){
   });
 }
 export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:string}){
-  const [photos,setPhotos]=useState<Photo[]|null>(null),[error,setError]=useState("");
-  const fetchPhotos=useCallback(()=>api<Photo[]>("progress-photos",club.id),[club.id]);
-  const reload=async()=>{setPhotos(await fetchPhotos());setError("");};
+  const [page,setPage]=useState<PhotoPage|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const photos=page?.items;
+  const fetchPhotos=useCallback((cursor?:string)=>api<PhotoPage>("progress-photos",club.id,undefined,cursor?{cursor}:undefined),[club.id]);
+  const reload=async(firstPageOnly=false)=>{
+    let updated=await fetchPhotos();
+    while(!firstPageOnly&&updated.next&&updated.items.length<(photos?.length??0)){
+      const next=await fetchPhotos(updated.next);
+      updated={items:[...updated.items,...next.items],next:next.next};
+    }
+    setPage(updated);setError("");
+  };
+  const loadOlder=async()=>{
+    if(!page?.next||busy)return;
+    setBusy(true);setError("");
+    try{
+      const next=await fetchPhotos(page.next);
+      setPage(current=>current===page?{items:[...page.items,...next.items],next:next.next}:current);
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  };
   useEffect(()=>{
     let active=true;
-    fetchPhotos().then(p=>{if(active)setPhotos(p);}).catch(e=>{if(active)setError(e.message);});
+    fetchPhotos().then(p=>{if(active)setPage(p);}).catch(e=>{if(active)setError(e.message);});
     return()=>{active=false;};
   },[fetchPhotos]);
   const change=async(id:string,visibility:"club"|"private"|null)=>{
@@ -71,7 +88,7 @@ export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:stri
     <Form label="Upload privately" success="Photo saved privately." submit={async d=>{
       const file=d.get("image");
       if(!(file instanceof File)||file.size===0||file.size>4*1024*1024)throw new Error("Choose a photo no larger than 4 MB.");
-      await api("upload-photo",club.id,{caption:value(d,"caption"),takenOn:value(d,"date"),data:await encode(file)});await reload();
+      await api("upload-photo",club.id,{caption:value(d,"caption"),takenOn:value(d,"date"),data:await encode(file)});await reload(true);
     }}>
       <div className="form-grid"><label>Photo (JPEG, PNG or WebP)<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-label="Progress photo file"/></label>
         <label>Photo date<input name="date" type="date" defaultValue={today} max={today} required/></label>
@@ -79,7 +96,7 @@ export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:stri
     </Form>
     {error&&<p role="alert">{error}</p>}
     {photos?.length===0&&<Empty>No photos to show.</Empty>}
-    {!!photos?.length&&<div className="actions"><Form label="Refresh photo links" submit={reload}/></div>}
+    {!!photos?.length&&<div className="actions"><Form label="Refresh photo links" submit={()=>reload()}/></div>}
     <div className="photo-grid">{photos?.map(photo=><figure key={photo.id}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={photo.url} alt={photo.caption||`Progress photo by ${photo.name}`} loading="lazy" referrerPolicy="no-referrer"/>
@@ -89,6 +106,7 @@ export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:stri
         <Form label="Delete photo" submit={async()=>{if(window.confirm("Delete this photo permanently?"))await change(photo.id,null);}}/>
       </div>}
     </figure>)}</div>
+    {page?.next&&<button className="button" disabled={busy} onClick={()=>void loadOlder()}>{busy?"Loading older photos…":"Load older photos"}</button>}
   </section>;
 }
 
