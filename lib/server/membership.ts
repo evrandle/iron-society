@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stopMemberConnections } from "./connections";
 import { db, now, Problem, transaction } from "./db";
 import { digest, throttle, token } from "./auth";
 import { sharing, units, uuid } from "../training";
@@ -85,6 +86,7 @@ export async function manageMember(context:ClubContext,input:z.infer<typeof memb
       await client.query("update memberships set role='owner' where club=$1 and athlete=$2",[context.id,input.athlete]);
     } else if(input.operation==="remove") {
       await client.query("update memberships set status='removed',role='member' where club=$1 and athlete=$2",[context.id,input.athlete]);
+      await stopMemberConnections(client,context.id,input.athlete);
       await client.query("update workouts set status='discarded' where club=$1 and athlete=$2 and status='active'",[context.id,input.athlete]);
       await client.query("update invites set revoked_at=$3 where club=$1 and inviter=$2 and accepted_by is null and revoked_at is null",[context.id,input.athlete,now()]);
     } else {
@@ -99,6 +101,7 @@ export async function leaveClub(c:ClubContext) {
     if(!current)return;
     if(current.role==="owner")throw new Problem(409,"Transfer ownership before leaving.");
     await client.query("update memberships set status='removed',role='member' where club=$1 and athlete=$2",[c.id,c.athlete]);
+    await stopMemberConnections(client,c.id,c.athlete);
     await client.query("update workouts set status='discarded' where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]);
     await client.query("update invites set revoked_at=$3 where club=$1 and inviter=$2 and accepted_by is null and revoked_at is null",[c.id,c.athlete,now()]);
   });
@@ -112,6 +115,10 @@ export async function eraseAccount(athlete:string,address:string) {
     await client.query("update memberships set status='removed',role='member' where athlete=$1",[athlete]);
     await client.query("delete from email_codes where email=$1",[address]);
     await client.query("delete from invites where inviter=$1 or recipient=$2",[athlete,address]);
+    await client.query(`delete from connection_events e using training_connections c where c.athlete=$1 and c.external_owner=e.owner_id
+      and not exists(select 1 from training_connections other where other.external_owner=e.owner_id and other.athlete<>$1 and other.status='active')`,[athlete]);
+    await client.query("delete from connection_states where athlete=$1",[athlete]);
+    await client.query("delete from training_connections where athlete=$1",[athlete]);
     await client.query(`update coaching_reports r set sources=array(select unnest(r.sources) except select id from workouts where athlete=$1), style=null
       where exists(select 1 from workouts w where w.athlete=$1 and w.id=any(r.sources))`,[athlete]);
     for(const table of ["logins","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","season_entries","club_event_entries","club_awards","progress_photos","coaching_feedback","coaching_proposals","coaching_preferences","observations","goals","workouts","occurrences","templates","enrollments"]){

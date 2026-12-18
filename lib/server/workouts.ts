@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { PoolClient } from "pg";
 import { date,draft,exercises,prepare,sharing,units,uuid } from "../training";
 import { summarize } from "../workout-math";
+import { detachCandidate } from "./connections";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -11,7 +12,7 @@ export const draftInput=z.object({id:uuid,version:z.number().int().positive(),dr
 const completionInput=draftInput.extend({operation:uuid,visibility:sharing});
 export const finishInput=completionInput.extend({finishedAt:z.iso.datetime().optional()});
 export const editInput=completionInput.extend({date:date.optional(),title:z.string().trim().min(1).max(100)});
-const historySelect="id,club,athlete,title,status,performed_at,local_date::text,started_at,finished_at,visibility,version,draft,note,volume_g,distance_mm,occurrence";
+const historySelect="id,club,athlete,title,status,performed_at,local_date::text,started_at,finished_at,visibility,version,draft,note,volume_g,distance_mm,occurrence,private_provider";
 async function serialize(client:PoolClient,c:ClubContext) {
   await client.query("select id from athletes where id=$1 for update",[c.athlete]);
 }
@@ -108,6 +109,7 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     if(old) return old;
     const row=await loadOwn(client,c,input.id);
     if(row.status!==(edit?"completed":"active")) throw new Problem(409,"Workout status changed.",{workout:row});
+    if(row.private_provider&&input.visibility!=="private")throw new Problem(403,"Connected workouts must stay private.");
     requireVersion(row,input.version);
     const volume=summarize(input.draft);
     if(!input.draft.rows.some(set=>set.done && (set.kind==="strength"?(set.reps??0)>0:(set.seconds??0)>0))) throw new Problem(400,"Complete at least one set or cardio segment first.");
@@ -129,7 +131,10 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
 }
 export async function discardWorkout(c:ClubContext,id:string) {
   return transaction(async(client)=>{
+    await serialize(client,c);
     const row=await loadOwn(client,c,id);
+    if(row.private_provider)await client.query("update connected_activities set state='dismissed' where workout=$1",[id]);
+    else await detachCandidate(client,id);
     await client.query("delete from observations where workout=$1",[id]);
     await client.query("delete from feed_events where workout=$1",[id]);
     await client.query("update workouts set status='discarded',visibility='private',draft='{}',note='',volume_g=0,distance_mm=0,version=version+1 where id=$1",[id]);

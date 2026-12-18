@@ -12,8 +12,9 @@ import { Clubhouse,Progress,Settings } from "./people";
 import { Competition } from "./competition";
 import { QuickView } from "./club-history";
 import { Coaching } from "./coaching";
+import { Connections } from "./connections";
 
-const links=[["home","Home"],["train","Train"],["calendar","Calendar"],["compete","Compete"],["progress","Progress"],["club","Clubhouse"],["coaching","Coaching"],["settings","Settings"]];
+const links=[["home","Home"],["train","Train"],["calendar","Calendar"],["compete","Compete"],["progress","Progress"],["club","Clubhouse"],["coaching","Coaching"],["connections","Connections"],["settings","Settings"]];
 export default function Society(){
   const path=usePathname();
   const selected=path.split("/")[1]||"home";
@@ -156,6 +157,7 @@ export default function Society(){
          selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
          selected==="compete"?<Competition key={club.id} club={club} data={data} profile={profile} action={action}/>:
          selected==="coaching"?<Coaching key={club.id} club={club} today={data.today} kind={path.split("/")[3]} id={path.split("/")[4]} refresh={refresh}/>:
+         selected==="connections"?<Connections key={club.id} club={club.id} refresh={refresh}/>:
          selected==="quick"?<QuickView key={club.id} club={club} data={data} start={start}/>:
          <Home data={data} club={club} profile={profile} action={action} start={start}/>}
       </main>

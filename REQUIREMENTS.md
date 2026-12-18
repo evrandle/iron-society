@@ -1,6 +1,6 @@
 # Requirements checklist
 
-**Scope of this branch: M1 training, M2 competition, M3 traditions and M4 coaching previews.** M5 is open. “Partial” means not a release claim.
+**Scope of this branch: M1 training, M2 competition, M3 traditions, M4 coaching and an M5 connected-training preview.** “Partial” means not a release claim.
 
 | Spec | Status | Main implementation / verification |
 |---|---|---|
@@ -21,6 +21,7 @@
 | §5 challenges, matchups and combine | Substantial | `db/007_traditions.sql`, `db/008_traditions_followup.sql`, `lib/server/traditions.ts`, `components/traditions.tsx`. Immutable rules, team scores, scoped dispute review, cooperative route, round-robin, W–L–D and streaks, closest rival by normalized head-to-head gap, staff rematches, combine divisions and print layout. Combined matchup scoring awaits a rule decision; heat-specific judging enforcement is open. |
 | §5 history and sharing | Substantial | Trophy and belt history, on-this-day links, owner-approved SVG cards, shared-data annual recap, private-first photo vault and manifest shortcut for quick view. Themed award generation and native widgets are open. |
 | §6 coaching and analysis | Substantial | `db/009_coaching.sql`, `lib/server/coaching*.ts`, `components/coaching.tsx`. Scheduled in-app delivery with staff fallback, deterministic analyst and activity bulletin with accessible evidence, tone/opt-out/feedback, provider allowlisted headline selection, four typed queries and explicitly approved plan scheduling. No email/push delivery, open-ended chat, or provider-authored claims. |
+| §7 connected training | Partial | `db/010_connections.sql`, `lib/server/connections.ts`, `lib/server/strava.ts`, `components/connections.tsx`, `ios/`. Strava OAuth, encrypted tokens, webhook intake/reconciliation, privacy-scoped history and reversible provider/manual or provider/CSV merges. Garmin, WHOOP and Oura are not implemented pending setup and approval, and splits, daily HR, sleep and recovery streams are not imported. |
 | §9 demo fixtures | Partial | M1/M2 fixtures plus challenge examples, a cooperative route, weekly matchups, upcoming combine and traveling belt. Not all proposed challenge variants or historical awards are seeded. |
 
 ## Acceptance gates
@@ -37,4 +38,5 @@
 | M3.1 | `tests/traditions.spec.ts` verifies five rounds, one bye and four unique opponents each; a disputed combine result changes the standings after staff resolution and cannot be resolved twice. |
 | M3.2 | The same test verifies a personal milestone and once-only cooperative credit, belt custody history, and owner-only share-card fields even after the workout is made private. `tests/traditions-followup.spec.ts` covers team scoring and dispute authorization, privacy changes in recap and photos, metadata stripping, selected recap download, and the quick-view shortcut. |
 | M4.1 | `tests/coaching.spec.ts` checks repeated scheduled generation, one delivery, no-key fallback, denied access to another member’s private result, and captured request bodies free of private facts and injected text. |
-| M5.1–M5.2 | Open; outside this branch. |
+| M5.1 | `tests/connections.spec.ts` verifies replay, expiry/rotated refresh token, overlapping CSV merge and undo, once-only distance and revocation against a local Strava fixture; no live Strava verification. |
+| M5.2 | The same suite verifies synthetic Apple Health pairing, scoped import, replay, deletion and revoked-token denial. Native permission prompts, incremental HealthKit anchors and lock-screen widget privacy are **not device-verified**. See `ios/README.md`. |
