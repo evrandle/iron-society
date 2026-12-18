@@ -123,6 +123,11 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     const {reviews}=await read<ConnectionsView>(get("connections"));
     expect(reviews).toHaveLength(1);
     const pair={imported:reviews[0].imported,candidate:reviews[0].candidate};
+    const {rows:[observation]}=await db.query<{id:string}>(`insert into observations(club,athlete,workout,metric,protocol,attempt,value,performed_at,visibility,source,local_date,timezone)
+      select club,athlete,id,'mile','measured-outdoor-v1','best',540,performed_at,'private','manual',local_date,timezone
+      from workouts where id=$1 returning id`,[pair.imported]);
+    const observations=async()=>(await read<Dashboard>(get("dashboard"))).observations.map(o=>o.id);
+    expect(await observations()).toContain(observation.id);
     expect(await read(post("activity-review",{...pair,decision:"separate"}))).toEqual({saved:true});
     expect((await history()).items).toHaveLength(2);
     await read(post("activity-review",{...pair,decision:"merge"}));
@@ -130,8 +135,10 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     expect(merged).toHaveLength(1);
     expect(merged[0].title).toBe("Manual route");
     expect(Number(merged[0].distance_mm)).toBe(4_828_032);
+    expect(await observations()).not.toContain(observation.id);
     await read(post("activity-review",{...pair,decision:"undo"}));
     expect((await history()).items).toHaveLength(2);
+    expect(await observations()).toContain(observation.id);
     await read(post("activity-review",{...pair,decision:"merge"}));
     await db.query("update training_connections set expires_at='2000-01-01' where club=$1",[club]);
     failRevoke=true;

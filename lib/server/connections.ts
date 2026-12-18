@@ -278,20 +278,36 @@ export async function reviewActivity(c:ClubContext,input:z.infer<typeof reviewIn
     const [row]=await activityReviews(c,client,input);
     if(!row)throw new Problem(404,"Possible duplicate is no longer available.");
     if(input.decision==="undo"){
+      if(row.decision==="merge"){
+        await restoreReviewObservations(client,input.candidate,input.imported);
+        await client.query("update workouts set status='completed' where id=$1",[input.imported]);
+      }
       await client.query("delete from activity_reviews where imported=$1 and candidate=$2",[input.imported,input.candidate]);
-      if(row.decision==="merge")await client.query("update workouts set status='completed' where id=$1",[input.imported]);
     }else{
       if(input.decision==="merge"&&(await client.query(`select 1 from activity_reviews where imported=$1 and candidate<>$2 and decision='merge'`,
         [input.imported,input.candidate])).rowCount)throw new Problem(409,"Undo the current merge first.");
       if(row.decision==="merge"&&input.decision==="separate")throw new Problem(409,"Undo the current merge first.");
       await client.query(`insert into activity_reviews(club,athlete,imported,candidate,decision) values($1,$2,$3,$4,$5)
         on conflict(imported,candidate) do update set decision=excluded.decision`,[c.id,c.athlete,input.imported,input.candidate,input.decision]);
-      if(input.decision==="merge")await client.query("update workouts set status='discarded' where id=$1",[input.imported]);
+      if(input.decision==="merge"){
+        await client.query(`with archived as (delete from observations where workout=$1 returning *)
+          update activity_reviews set archived_observations=archived_observations ||
+            coalesce((select jsonb_agg(to_jsonb(archived)) from archived),'[]'::jsonb)
+          where imported=$1 and candidate=$2`,[input.imported,input.candidate]);
+        await client.query("update workouts set status='discarded' where id=$1",[input.imported]);
+      }
     }
     return {saved:true};
   });
 }
+async function restoreReviewObservations(client:PoolClient,candidate:string,imported?:string){
+  await client.query(`insert into observations select saved.* from activity_reviews r
+    join connected_activities a on a.workout=r.imported and a.state='present'
+    cross join lateral jsonb_populate_recordset(null::observations,r.archived_observations) saved
+    where r.candidate=$1 and r.decision='merge' and ($2::uuid is null or r.imported=$2)`,[candidate,imported??null]);
+}
 export async function detachCandidate(client:PoolClient,id:string){
+  await restoreReviewObservations(client,id);
   await client.query(`update workouts w set status='completed' from activity_reviews r join connected_activities a on a.workout=r.imported and a.state='present'
     where r.candidate=$1 and r.decision='merge' and w.id=r.imported`,[id]);
   await client.query("delete from activity_reviews where candidate=$1",[id]);
