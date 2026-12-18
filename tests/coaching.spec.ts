@@ -89,6 +89,17 @@ test("M4.1: delivery is unique, no-key reports fall back, and private facts neve
     expect((await read<{delivered:number}>(job())).delivered).toBeGreaterThan(0);
     expect(await read(job())).toEqual({delivered:0});
     expect(await read(api(owner,"coaching-publish",{week}))).toEqual({week,delivered:false});
+    const older="2026-11-02";
+    expect(await read(api(ownerNoKey,"coaching-publish",{week:older}))).toEqual({week:older,delivered:true});
+    const {rows:beforeGap}=await db.query("select week::text,delivered_at from coaching_reports where club=$1 order by week",[club]);
+    expect(beforeGap.map(r=>r.week)).toEqual([older,fallbackWeek,week]);
+    expect(await read(job())).toEqual({delivered:4});
+    const reports=()=>db.query("select week::text,delivered_at from coaching_reports where club=$1 order by week",[club]).then(r=>r.rows);
+    const filled=await reports();
+    expect(filled.map(r=>r.week)).toEqual([older,"2026-11-09","2026-11-16","2026-11-23","2026-11-30",fallbackWeek,week]);
+    expect(filled).toEqual(expect.arrayContaining(beforeGap));
+    expect(await read(job())).toEqual({delivered:0});
+    expect(await reports()).toEqual(filled);
     const report=await read<CoachingView>(api(owner,"coaching"));
     expect(report.bulletin).toMatchObject({workouts:2,mode:"provider",title:"Another week in the books"});
     const {rows:[delivery]}=await db.query("select sources,delivered_at from coaching_reports where club=$1 and week=$2",[club,week]);

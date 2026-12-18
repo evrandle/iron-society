@@ -111,11 +111,13 @@ export async function runDigestJobs(){
   const {rows}=await db.query<Club>("select id,timezone from clubs order by id");
   let delivered=0;
   for(const c of rows){
-    const closed=bounds(c).start;
-    const oldest=closed.minus({weeks:3});
-    const {rows:[last]}=await db.query<{week:string|null}>("select max(week)::text week from coaching_reports where club=$1",[c.id]);
-    let week=last.week?DateTime.max(oldest,DateTime.fromISO(last.week,{zone:c.timezone}).plus({weeks:1})):closed;
-    while(week<=closed){if((await publishDigest(c,week.toISODate()!)).delivered)delivered++;week=week.plus({weeks:1});}
+    const closed=bounds(c).week;
+    const {rows}=await db.query<{week:string}>(`select w.week::date::text week
+      from generate_series(coalesce((select min(week) from coaching_reports where club=$1),$2::date)::timestamp,
+        $2::date::timestamp,interval '1 week') w(week)
+      where not exists(select 1 from coaching_reports r where r.club=$1 and r.week=w.week::date)
+      order by w.week`,[c.id,closed]);
+    for(const {week} of rows)if((await publishDigest(c,week)).delivered)delivered++;
   }
   return {delivered};
 }
