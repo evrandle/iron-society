@@ -60,14 +60,18 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await db.query("update seasons set starts_on=$2 where id=$1",[id,thisWeek]);
     await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,thisWeek]);
     const swap={title:"Updated committed prescription",start:thisWeek,weeks:1,weekdays:[DateTime.fromISO(today).weekday],exercises};
-    const {id:v1}=await read<{id:string}>(post(owner,"publish",swap));
+    const originalWeekday=Math.min(swap.weekdays[0]+1,7);
+    const moved=originalWeekday!==swap.weekdays[0];
+    const {id:v1}=await read<{id:string}>(post(owner,"publish",{...swap,weekdays:[originalWeekday]}));
     const [frozen]=await read<{id:string}[]>(post(member,"join-plan",{id:v1}));
     await db.query("update occurrences set committed_at=$2 where id=$1",[frozen.id,monday.minus({days:1}).toJSDate()]);
-    expect((await view()).board[0].attendance).toEqual({completed:0,eligible:1,percent:0});
+    expect((await view()).board[0].attendance).toEqual(moved?{completed:0,eligible:0,percent:null}:{completed:0,eligible:1,percent:0});
     const planId=(await read<Dashboard>(owner.get(`/api/dashboard?club=${club}`))).plans.find(p=>p.id===v1)!.plan;
     const {id:v2}=await read<{id:string}>(post(owner,"publish",{...swap,plan:planId,expectedVersion:1,exercises:[{...exercises[0],reps:6}]}));
-    const [updated]=await read<{id:string;prescription:{exercises:{reps:number}[]}}[]>(post(member,"join-plan",{id:v2,replaceFuture:true}));
-    expect(updated.prescription.exercises[0].reps).toBe(6);
+    const [updated]=await read<{id:string;due:string;prescription:{exercises:{reps:number}[]}}[]>(post(member,"join-plan",{id:v2,replaceFuture:true}));
+    expect(updated).toMatchObject({id:frozen.id,due:today,prescription:{exercises:[{reps:6}]}});
+    const schedule=await read<Dashboard>(member.get(`/api/dashboard?club=${club}`));
+    expect(schedule.occurrences.filter(o=>o.mine).map(o=>o.due)).toEqual([today]);
     await finish(today,updated.id);
     expect((await view()).board[0].attendance).toEqual({completed:1,eligible:1,percent:100});
 
