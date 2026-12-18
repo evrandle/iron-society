@@ -53,7 +53,7 @@ export function Train({data,club,profile,action,start,onPlaced,initialTab="plann
       </details>):<Empty>No saved templates yet.</Empty>}</section>}
     {tab==="history"&&<History key={`${data.historyNext}:${importVersion}`} club={club} latest={{items:data.history,next:data.historyNext}}/>}
     {tab==="history"&&<CsvImport action={action} onImported={()=>setImportVersion(n=>n+1)}/>}
-    {form&&<WorkoutDesigner key={form.template?`edit:${form.template.id}`:form.copy?`copy:${form.copy.id}`:"new"} {...form} close={()=>setForm(null)} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced}/>}
+    {form&&<WorkoutDesigner key={form.template?`edit:${form.template.id}`:form.copy?`copy:${form.copy.id}`:"new"} {...form} club={club} close={()=>setForm(null)} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced}/>}
     {error&&<p role="alert" className="error">{error}</p>}
   </>;
 }
@@ -90,33 +90,35 @@ function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits
     })}</ul>
   </div>)}</div>;
 }
-type DesignDraft={name:string;visibility:string;date:string;rows:Exercise[];units:Profile["units"]};
+type DesignMode={kind:"new"}|{kind:"edit";id:string;version:number}|{kind:"duplicate";sourceId:string};
+type DesignDraft={mode:DesignMode;name:string;visibility:string;date:string;rows:Exercise[];units:Profile["units"]};
 export function WorkoutDesigner({club,template,copy,close,today,profile,action,start,onPlaced}:Pick<Props,"profile"|"action"|"start"|"onPlaced">&{club?:string;template?:Template;copy?:Template;close?:()=>void;today:string}){
-  const storageKey=club?`iron:workout-design:${profile.id}:${club}`:undefined;
+  const initialMode:DesignMode=template?{kind:"edit",id:template.id,version:template.version}:copy?{kind:"duplicate",sourceId:copy.id}:{kind:"new"};
+  const editorScope=template?`edit:${template.id}`:copy?`duplicate:${copy.id}`:"new";
+  const storageKey=club?`iron:workout-design:${profile.id}:${club}${close?`:library:${editorScope}`:""}`:undefined;
   function blankDraft():DesignDraft{
     const source=template??copy;
     const rows=source?source.exercises.map(row=>exerciseUnits(row,source.input_units,profile.units)):
       close?defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)):[{...newExercise("strength"),name:"Bench press"}];
-    return {name:template?.name??(copy?`${copy.name.slice(0,93)} (copy)`:""),visibility:template?.visibility??"private",date:today,rows,units:profile.units};
+    return {mode:initialMode,name:template?.name??(copy?`${copy.name.slice(0,93)} (copy)`:""),visibility:template?.visibility??"private",date:today,rows,units:profile.units};
   }
   const [draft,setDraft]=useState<DesignDraft>(()=>{
     try{
       const raw=storageKey&&localStorage.getItem(storageKey);
       if(raw){
         const saved=JSON.parse(raw) as DesignDraft;
-        return {...saved,date:saved.date&&saved.date<today?today:saved.date,units:profile.units,
+        return {...saved,mode:saved.mode??initialMode,date:saved.date&&saved.date<today?today:saved.date,units:profile.units,
           rows:saved.rows.map(row=>exerciseUnits(row,saved.units,profile.units))};
       }
     }catch{}
     return blankDraft();
   });
   const {rows}=draft;
-  const [saved,setSaved]=useState<{id:string;version:number}|undefined>(template);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
   const [activeWorkout,setActiveWorkout]=useState("");
   const heading=useRevealHeading();
   const catalog=useId();
-  const title=template?"Edit template":copy?"Duplicate template":close?"New template":"Design a workout";
+  const title=draft.mode.kind==="edit"?"Edit template":draft.mode.kind==="duplicate"?"Duplicate template":close?"New template":"Design a workout";
   function updateDraft(patch:Partial<DesignDraft>){
     const next={...draft,...patch};
     setDraft(next);
@@ -128,7 +130,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
   function discardDraft(){
     clearDraft();
     setDraft(blankDraft());
-    setSaved(undefined);setError("");setMessage("");setActiveWorkout("");
+    setError("");setMessage("");setActiveWorkout("");
   }
   const setRows=(rows:Exercise[])=>updateDraft({rows});
   function patch(index:number,update:Partial<Exercise>){setRows(rows.map((row,i)=>i===index?{...row,...update}:row));}
@@ -153,7 +155,9 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
         await start(name,undefined,{design});
         clearDraft();
       }else{
-        setSaved(await action<{id:string;version:number}>("template",{...saved,...design,visibility:value(d,"visibility")}));
+        const target=draft.mode.kind==="edit"?{id:draft.mode.id,version:draft.mode.version}:undefined;
+        const saved=await action<{id:string;version:number}>("template",{...target,...design,visibility:value(d,"visibility")});
+        setDraft(current=>({...current,mode:{kind:"edit",...saved}}));
         clearDraft();
         if(close)close();else setMessage("Template saved.");
       }
@@ -190,7 +194,8 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     <div className="actions"><button type="button" className="button" disabled={rows.length>=24} onClick={()=>setRows([...rows,newExercise("strength")])}>Add lift</button><button type="button" className="button" disabled={rows.length>=24} onClick={()=>setRows([...rows,newExercise("cardio")])}>Add cardio</button></div>
     {!close&&<label>Workout date<input name="date" type="date" min={today} value={draft.date} onChange={e=>updateDraft({date:e.target.value})}/></label>}
     <div className="actions"><button className="button button-primary" type="submit" value="save" disabled={busy}>Save template</button>
-      {!close&&<><button className="button" type="submit" value="place" disabled={busy}>Place on calendar</button><button className="button" type="submit" value="start" disabled={busy}>Start now</button><button className="button" type="button" disabled={busy} onClick={discardDraft}>Discard design</button></>}
+      {!close&&<><button className="button" type="submit" value="place" disabled={busy}>Place on calendar</button><button className="button" type="submit" value="start" disabled={busy}>Start now</button></>}
+      <button className="button" type="button" disabled={busy} onClick={discardDraft}>Discard design</button>
     </div>{error&&<p role="alert" className="error">{error}{activeWorkout&&<> <Link href={`/train/session/${activeWorkout}`}>Resume workout</Link></>}</p>}{message&&<p role="status">{message}</p>}
     </form>
   </section>;

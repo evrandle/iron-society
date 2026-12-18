@@ -71,8 +71,17 @@ test("Home designer saves a template and places flexible workouts with safe cale
   await designer.getByRole("button",{name:"Save template"}).click();
   await expect(designer.getByRole("status")).toHaveText("Template saved.");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
-  const template=(await dashboard()).templates.find(t=>t.name===title)!;
+  let template=(await dashboard()).templates.find(t=>t.name===title)!;
   expect(template).toMatchObject({visibility:"club",exercises:[{load:115},{distance:1,seconds:600,pace:"10:00/mi",rest:30}]});
+  await cardio.getByLabel("Duration (seconds)").fill("620");
+  await page.reload();
+  await expect(designer.getByRole("heading",{name:"Edit template"})).toBeVisible();
+  await expect(cardio.getByLabel("Duration (seconds)")).toHaveValue("620");
+  await designer.getByRole("button",{name:"Save template"}).click();
+  await expect(designer.getByRole("status")).toHaveText("Template saved.");
+  const templates=(await dashboard()).templates.filter(t=>t.name===title);
+  expect(templates).toMatchObject([{id:template.id,version:template.version+1,exercises:[{load:115},{seconds:620}]}]);
+  template=templates[0];
   const outsider=await playwright.request.newContext({baseURL});
   try{
     await read(outsider.post("/api/demo-login",{data:{email:"bea@iron.example"}}));
