@@ -1,13 +1,13 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { DateTime } from "luxon";
 import { api } from "@/lib/client";
 import { anchors, defaultAnchors, weights } from "@/lib/competition";
 import type { CompetitionView } from "@/lib/server/competition";
 import { standards } from "@/lib/training";
 import type { Action, Club, Dashboard, Profile } from "@/lib/view";
-import { Clubhouse } from "./clubhouse";
 import { dayLabel, Empty, Form, formatNumber, Header, State, value } from "./common";
+import { Clubhouse } from "./people";
 
 type Card=CompetitionView["personal"];
 type Season=NonNullable<CompetitionView["season"]>;
@@ -62,11 +62,10 @@ function RulesForm({season,today,save}:{season?:Season;today:string;save:(input:
 function Championship({data,manager,pick,reload}:{data:CompetitionView;manager:boolean;pick:(id:string)=>void;reload:()=>Promise<void>}){
   const {season:s,mine}=data;
   const [draft,setDraft]=useState(false),[error,setError]=useState("");
-  const change=async(operation:string,fields:object={})=>{
-    await api("season-action",undefined,{club:dataClub(),id:s!.id,operation,...fields});await reload();
-  };
-  const dataClub=()=>clubId;
   const clubId=useCompetitionClub();
+  const change=async(operation:string,fields:object={})=>{
+    await api("season-action",clubId,{id:s!.id,operation,...fields});await reload();
+  };
   const quick=(operation:string,fields?:object)=>{setError("");void change(operation,fields).catch(e=>setError(e.message));};
   const active=s&&["locked","review","final"].includes(s.state);
   return <>
@@ -77,7 +76,7 @@ function Championship({data,manager,pick,reload}:{data:CompetitionView;manager:b
           <summary><span className="standing-rank">{row.rank===null?"—":`#${row.rank}`}</span><span><strong>{row.name}</strong><small>{row.exhibition?"Exhibition":row.provisional?"Provisional":s.state==="final"&&row.rank===1?"Champion":row.movement?`${row.movement>0?"+":""}${row.movement} rank movement`:"Ranked"}</small></span><strong>{row.score===null?"—":row.score.toFixed(1)}<small>points</small></strong></summary>
           <table className="results"><thead><tr><th>Component</th><th>Weight</th><th>Score</th></tr></thead><tbody>{(Object.keys(weights) as (keyof typeof weights)[]).map(key=><tr key={key}><td>{labels[key]}</td><td>{weights[key]}%</td><td>{percent(row.scores[key])}</td></tr>)}</tbody></table><p className="meta">Committed sessions: {row.attendance.completed} / {row.attendance.eligible}</p>
         </details>)}</div>:<Empty>No publishable standings yet.</Empty>)}
-        <details><summary>View scoring rules</summary><p>Improvement 35% · Adherence 25% · Goals 20% · Absolute performance 10% · Challenges 10%.</p><p>Common tests: {s.rules.tests.map(m=>standards[m].name).join(", ")}. Target gain: {s.rules.target}%.</p><ul>{s.rules.events.map(e=><li key={e.name}>{e.name} · {e.due}</li>)}</ul><p>Only club-shared results contribute. Future obligations do not lower live scores. Final snapshots are subject to privacy removals.</p></details>
+        <details><summary>View scoring rules</summary><p>Improvement 35% · Adherence 25% · Goals 20% · Absolute performance 10% · Challenges 10%.</p><p>Common tests: {s.rules.tests.map(m=>standards[m].name).join(", ")}. Target gain: {s.rules.target}%. Without a pre-season result, week one establishes your baseline for that test.</p><ul>{s.rules.events.map(e=><li key={e.name}>{e.name} · {e.due}</li>)}</ul><p>Only club-shared results contribute. Future obligations do not lower live scores. Final snapshots are subject to privacy removals.</p></details>
         {data.revisions.length>1&&<p className="meta">{data.revisions.length} audited revisions.</p>}
       </>}
       {error&&<p className="error" role="alert">{error}</p>}
@@ -113,7 +112,6 @@ function Championship({data,manager,pick,reload}:{data:CompetitionView;manager:b
   </>;
 }
 
-import { createContext, useContext } from "react";
 const CompetitionClub=createContext("");
 const useCompetitionClub=()=>useContext(CompetitionClub);
 

@@ -61,12 +61,11 @@ async function entries(reader:Reader,c:ClubContext,season:string){
 async function standings(reader:Reader,c:ClubContext,s:Season,asOf:DateTime,final=false){
   const {start,end}=range(s,c.timezone);
   const through=asOf<end?asOf:end.minus({milliseconds:1});
-  const [people,results,planned,goalRows,eventRows]=await Promise.all([
-    entries(reader,c,s.id),observations(reader,c,start.minus({days:28}),through.plus({milliseconds:1})),
-    commitments(reader,c,s.starts,s.ends,through,s.id),
-    reader.query<{id:string}>("select id from goals where club=$1 and visibility='club'",[c.id]),
-    reader.query<{athlete:string;event:string;score:number}>("select athlete,event,score::float8 from season_events where club=$1 and season=$2",[c.id,s.id]),
-  ]);
+  const people=await entries(reader,c,s.id);
+  const results=await observations(reader,c,start.minus({days:28}),through.plus({milliseconds:1}));
+  const planned=await commitments(reader,c,s.starts,s.ends,through,s.id);
+  const goalRows=await reader.query<{id:string}>("select id from goals where club=$1 and visibility='club'",[c.id]);
+  const eventRows=await reader.query<{athlete:string;event:string;score:number}>("select athlete,event,score::float8 from season_events where club=$1 and season=$2",[c.id,s.id]);
   const allowedGoals=new Set(goalRows.rows.map(g=>g.id));
   const dueEvents=s.rules.events.filter(event=>event.due<=dateOf(through));
   return ranked(people.filter(p=>!p.withdrawn).map(p=>{
@@ -78,17 +77,21 @@ async function standings(reader:Reader,c:ClubContext,s:Season,asOf:DateTime,fina
       const rule=rulesFor(s.rules,metric);
       const result=best(current,metric,rule.protocol);
       const locked=p.baselines[metric];
-      const baseline=locked&&own.some(r=>r.id===locked.id)?locked:null;
+      const historical=locked&&own.some(r=>r.id===locked.id)?locked:null;
+      const baselineEnd=start.plus({weeks:1});
+      const baseline=historical??best(current.filter(r=>Date.parse(r.at)<+baselineEnd),metric,rule.protocol);
+      const scored=historical?result:best(current.filter(r=>Date.parse(r.at)>=+baselineEnd),metric,rule.protocol);
       if(result)evidence.observations.push(result.id);
       if(baseline)evidence.observations.push(baseline.id);
-      const gain=result&&baseline?improvement(baseline.value,result.value,standards[metric].direction):null;
-      return {improvement:gain===null?0:clamp(100*gain/s.rules.target),absolute:result?attribute(displayResult(metric,result.value),rule.zero,rule.hundred):0};
+      if(scored&&scored.id!==result?.id)evidence.observations.push(scored.id);
+      const gain=scored&&baseline?improvement(baseline.value,scored.value,standards[metric].direction):null;
+      return {improvement:!historical&&through<baselineEnd?null:gain===null?0:clamp(100*gain/s.rules.target),absolute:result?attribute(displayResult(metric,result.value),rule.zero,rule.hundred):0};
     });
     const obligations=planned.filter(row=>row.athlete===p.athlete&&p.weeks.includes(row.week));
     const attendance=adherence(obligations,dateOf(through));
     for(const row of obligations)if(row.workout&&!row.exempt&&row.due<=dateOf(through))evidence.workouts.push(row.workout);
     const goals=through>=start?p.goals.filter(g=>allowedGoals.has(g.id)):[];
-    const scores:Scores={improvement:mean(tests.map(t=>t.improvement)),absolute:mean(tests.map(t=>t.absolute)),adherence:attendance.percent,
+    const scores:Scores={improvement:mean(tests.flatMap(t=>t.improvement===null?[]:[t.improvement])),absolute:mean(tests.map(t=>t.absolute)),adherence:attendance.percent,
       goals:mean(goals.map(g=>{
         evidence.goals.push(g.id);
         const result=best(current,g.metric,g.protocol,Math.sign(g.target-g.baseline));
@@ -265,6 +268,6 @@ export async function competition(c:ClubContext,selected?:string){
     const prior=previous.find(p=>p.athlete===row.athlete)?.rank;
     return {...row,movement:prior!=null&&row.rank!=null?prior-row.rank:null};
   }),mine:mine?{weeks:mine.weeks,goals:mine.goals.map(g=>g.id),withdrawn:mine.withdrawn,exhibition:mine.exhibition}:null,
-  revisions,cards,personal,ownGoals,exemptions};
+  revisions,cards,personal,ownGoals:ownGoals.rows,exemptions};
 }
 export type CompetitionView=Awaited<ReturnType<typeof competition>>;

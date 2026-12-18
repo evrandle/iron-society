@@ -2,7 +2,7 @@
 
 A private athletic club for friends who train together.
 
-This branch implements the M1 training-loop preview: schedule workouts, log them on or offline, see shared results, and track benchmark goals. See [REQUIREMENTS.md](REQUIREMENTS.md) for the status and gaps against the specification. Competition seasons, challenges, coaching and connected training are not implemented here.
+This branch adds the M2 competition preview to the M1 training loop. Schedule and log workouts, track progress, compare player cards, or take part in a 12-week club championship. See [REQUIREMENTS.md](REQUIREMENTS.md) for coverage and gaps. Standalone challenges, combines, coaching and connected training are not implemented here.
 
 ## Run locally
 
@@ -35,6 +35,15 @@ Use a production build to verify offline reload: run `npm run build && npm run s
 
 In **Train → History**, download the CSV template to import historical strength or cardio. Map the columns, check the error and duplicate preview, then confirm. Imports start private. Only exact repeats of earlier imports are recognized as duplicates; review suspected matches to manually entered workouts before importing.
 
+## Try competition
+
+1. In Foundry Athletics, open **Compete → Standings** to see the seeded Foundry Training League. Expand a standings row for its score breakdown and eligible workouts.
+2. Open **Player cards** and choose an athlete. Club cards use the last 90 days of shared results. The separate personal card may include your private results. Incomplete cards show coverage and aren't ranked. Anchor scores are game settings, not population norms or training advice.
+3. As an owner or commissioner, choose **Draft a season**, set a Monday start, tests, anchors, and at least one dated challenge. Opening enrollment freezes the rules. Members enroll with club-visible goals and committed weeks; late entrants are exhibition-only.
+4. Lock commitments, enter due challenge scores, and grant session exemptions without entering health details. When the season has ended, start the 72-hour review, then finalize. Later corrections need a reason and create a new revision. If supporting evidence stops being public, the affected standing is hidden even if it appeared in a final snapshot.
+
+Live adherence includes only eligible planned sessions committed by the start of their club week. Extra workouts do not increase adherence. Club-visible results establish common-test baselines from the preceding 28 days, or from week one if a test has no history. The demo includes a prior archive rehearsal, not a precomputed championship award history.
+
 ## Checks and data
 
 ```sh
@@ -46,7 +55,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts a production build on port 3100 by default and uses local demo data. Run it only against disposable fixtures: it writes test clubs and workouts. Set `IRON_SCREENSHOTS` to an absolute directory to capture six walkthrough screenshots. Set `IRON_TEST_URL` to reuse an already running server. Tests that manipulate timestamps directly use `DATABASE_URL` or the Compose database default; the browser server and the test runner must point to the same database.
+Playwright starts a production build on port 3100 by default and uses local demo data. Run it only against disposable fixtures: it writes test clubs and workouts. Set `IRON_SCREENSHOTS` to an absolute directory to capture walkthrough screenshots. Set `IRON_TEST_URL` to reuse an already running server. Tests that manipulate timestamps directly use `DATABASE_URL` or the Compose database default; the browser server and the test runner must point to the same database. To run the championship release gate on its own, run `npm run test:e2e -- --grep M2.1` after building.
 
 `npm run db:seed` adds fixtures only when `IRON_DEMO=1`. `IRON_CLOCK` can freeze the application and seed time in demo mode (ISO instant, set before migration/seed and restart the app after changing it). `npm run db:reset && npm run db:seed` is destructive and works only on a local database with `IRON_ALLOW_RESET=1`. Never use your real club database for reset, seed or these tests.
 

@@ -13,8 +13,39 @@ const templates=[
 ];
 const bench={...lift("Bench press",4,5),fraction:.75};
 const planRows=[bench,lift("Overhead press",3,8,65),lift("Strict pull-up",3,5,0)];
+async function seedSeason(client){
+  const {rows:[club]}=await client.query("select id,timezone from clubs where name='Foundry Athletics'");
+  if(!club||(await client.query("select 1 from seasons where club=$1 and name='Foundry Training League'",[club.id])).rowCount)return;
+  const today=DateTime.fromISO(process.env.IRON_CLOCK||new Date().toISOString(),{zone:club.timezone});
+  const start=today.startOf("week").minus({weeks:1});
+  const anchors=[
+    ["bench-press","estimated-v1",45,315],["back-squat","estimated-v1",65,405],
+    ["5k","measured-outdoor-v1",2400,1080],["400m","measured-outdoor-v1",120,55],
+    ["strict-pull-up","strict-v1",0,25],["broad-jump","standing-v1",100,280],
+    ["sit-and-reach","toes-v1",-20,25],
+  ].map(([metric,protocol,zero,hundred])=>({metric,protocol,zero,hundred}));
+  const rules=starts=>JSON.stringify({version:"iron-competition-1",target:10,anchors,tests:["bench-press"],
+    events:[{name:"Opening challenge",due:starts.toISODate()},{name:"Closing challenge",due:starts.plus({weeks:11}).toISODate()}]});
+  const previous=start.minus({weeks:12});
+  await client.query("insert into seasons(club,name,starts_on,ends_on,rules,state) values($1,'Foundry archive rehearsal',$2,$3,$4,'review')",
+    [club.id,previous.toISODate(),start.toISODate(),rules(previous)]);
+  const {rows:[season]}=await client.query("insert into seasons(club,name,starts_on,ends_on,rules,state) values($1,'Foundry Training League',$2,$3,$4,'locked') returning id",
+    [club.id,start.toISODate(),start.plus({weeks:12}).toISODate(),rules(start)]);
+  const weeks=Array.from({length:12},(_,i)=>start.plus({weeks:i}).toISODate());
+  await client.query(`insert into season_entries(club,season,athlete,exhibition,weeks,goals,baselines)
+    select $1,$2,g.athlete,false,$3,jsonb_agg(jsonb_build_object('id',g.id,'metric',g.metric,'protocol',g.protocol,'baseline',g.baseline,'target',g.target)),
+      coalesce((select jsonb_build_object('bench-press',jsonb_build_object('id',o.id,'value',o.value)) from observations o
+        where o.club=g.club and o.athlete=g.athlete and o.metric='bench-press' and o.protocol='estimated-v1' and o.visibility='club' and o.performed_at >= $4 and o.performed_at < $5
+        order by o.value desc,o.performed_at,o.id limit 1),'{}')
+    from goals g where g.club=$1 and g.visibility='club' and not g.archived group by g.club,g.athlete`,
+    [club.id,season.id,weeks,start.minus({days:28}).toJSDate(),start.toJSDate()]);
+  await client.query(`insert into season_exemptions(club,season,athlete,occurrence)
+    select o.club,$2,o.athlete,o.id from occurrences o join season_entries e on e.club=o.club and e.athlete=o.athlete and e.season=$2
+    where o.club=$1 and o.title='Recovery Run' and o.original_due>=$3`,[club.id,season.id,start.toISODate()]);
+  console.log("Seeded the Foundry Training League and an archive rehearsal.");
+}
 export async function seed(client){
-  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){console.log("Demo fixtures already exist.");return;}
+  if((await client.query("select 1 from clubs where name='Foundry Athletics'")).rowCount){await seedSeason(client);console.log("Demo fixtures already exist.");return;}
   const q=(s,args)=>client.query(s,args);
   const first=async(s,args)=>(await q(s,args)).rows[0];
   const members=[];
@@ -71,4 +102,5 @@ export async function seed(client){
       [c,u,"Run a 6:30 mile",t.minus({weeks:6}).toISODate()]);
   }
   console.log("Seeded Foundry Athletics (four members, 16 weeks each), Summit Athletics (outsider), and Empty Club.");
+  await seedSeason(client);
 }
