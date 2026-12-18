@@ -21,6 +21,10 @@ export default function Society(){
   const [cached,setCached]=useState<LocalWorkout|null>(null);
   const [workoutRoute,setWorkoutRoute]=useState<{id:string;club?:Club;error?:string}|null>(null);
   const latestRequest=useRef(0);
+  const rememberClub=useCallback((id:string)=>{
+    if(id)sessionStorage.setItem("iron-club",id);else sessionStorage.removeItem("iron-club");
+    setClubId(id);
+  },[]);
   const reloadBoot=useCallback(async()=>{
     const next=await api<Bootstrap>("bootstrap");
     const remembered=next.actor&&sessionStorage.getItem("iron-club");
@@ -46,10 +50,10 @@ export default function Society(){
   useEffect(()=>{
     if(!actorId||!workoutId||!navigator.onLine)return;
     let active=true;
-    api<Club>("workout-club",undefined,undefined,{id:workoutId}).then(club=>{if(active){setWorkoutRoute({id:workoutId,club});setClubId(club.id);}})
+    api<Club>("workout-club",undefined,undefined,{id:workoutId}).then(club=>{if(active){setWorkoutRoute({id:workoutId,club});rememberClub(club.id);}})
       .catch(e=>{if(active){setWorkoutRoute({id:workoutId,error:e.message});if(e instanceof APIError&&[401,403,404].includes(e.status))void local("delete",workoutId).catch(()=>undefined);}});
     return()=>{active=false;};
-  },[actorId,workoutId,offline]);
+  },[actorId,workoutId,offline,rememberClub]);
   const sessionRoute=workoutRoute?.id===workoutId?workoutRoute:null;
   const currentClub=boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
   const activeClub=sessionRoute?.club??currentClub;
@@ -78,8 +82,7 @@ export default function Society(){
   },[refresh,scope]);
   const action:Action=async(name,body)=>{const result=await api(name,scope,body);if(name!=="leave")void refresh().catch(setError);return result as never;};
   function selectClub(id:string){
-    if(id)sessionStorage.setItem("iron-club",id);else sessionStorage.removeItem("iron-club");
-    setClubId(id);
+    rememberClub(id);
     if(id!==scope){latestRequest.current++;setData(null);setError(null);setWeek("");}
   }
   function switchClub(id:string){selectClub(id);setMore(false);navigate("/home");}

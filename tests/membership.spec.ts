@@ -127,6 +127,17 @@ for(const width of [360,1440]){
         const workout=await write(member,"start",club,{operation:randomUUID(),title:"Private session",units:"imperial"});
         expect(workout.ok()).toBe(true);
         const {id:workoutId}=await workout.json();
+        const switcher=member.getByRole("combobox",{name:"Switch club",exact:true});
+        if(width===360)await button(member,"More").click();
+        await switcher.selectOption({label:"Foundry Athletics"});
+        await member.goto(`/train/session/${workoutId}`);
+        await member.getByRole("link",{name:"Back to Train",exact:true}).click();
+        await expect(member).toHaveURL(/\/train$/);
+        if(width===360)await button(member,"More").click();
+        await expect(switcher).toHaveValue(club);
+        await member.reload();
+        if(width===360)await button(member,"More").click();
+        await expect(switcher).toHaveValue(club);
         await role.selectOption("remove");
         owner.once("dialog",dialog=>dialog.accept());
         await card.getByRole("button",{name:"Apply",exact:true}).click();
