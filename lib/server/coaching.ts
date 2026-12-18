@@ -188,10 +188,19 @@ export async function askCoaching(c:ClubContext,input:z.infer<typeof askInput>):
     return {...base,scope:`Club-shared ${standardLabel}`,unit:standard.type==="load"?"lb":standard.type,
       rows:values.sort((a,b)=>standard.direction*(b.value-a.value)),summary:"Hypothetical ordering by best comparable attempt; this does not change a real event."};
   }
-  const groups=own?(await db.query<{id:string;name:string;start:string;end:string}>(`select v.id,coalesce(v.session_title,p.title) name,
-    v.starts_on::text start,(v.starts_on+v.weeks*7)::text end from enrollments e join plan_versions v on v.id=e.plan_version join plans p on p.id=v.plan
-    where e.club=$1 and e.athlete=$2 and v.starts_on < $4 and v.starts_on+v.weeks*7 > $3 order by v.starts_on,v.id`,
-    [c.id,c.athlete,input.from,end.toISODate()])).rows.map(p=>({name:p.name,rows:rows.filter(r=>{
+  const groups=own?(await db.query<{name:string;start:string;end:string}>(`with enrolled as (
+    select v.id,v.plan,v.version,coalesce(v.session_title,p.title) name,v.starts_on,v.starts_on+v.weeks*7 ends_on,
+      (e.created_at at time zone $3)::date joined_on
+    from enrollments e join plan_versions v on v.id=e.plan_version join plans p on p.id=v.plan
+    where e.club=$1 and e.athlete=$2
+  ), windows as (
+    select name,greatest(starts_on,joined_on) starts_on,
+      least(ends_on,lead(joined_on) over(partition by plan order by version)) ends_on,id
+    from enrolled
+  )
+  select name,starts_on::text start,ends_on::text end from windows
+  where starts_on < ends_on and starts_on < $5 and ends_on > $4 order by starts_on,id`,
+    [c.id,c.athlete,c.timezone,input.from,end.toISODate()])).rows.map(p=>({name:p.name,rows:rows.filter(r=>{
       const localDate=DateTime.fromISO(r.at,{zone:c.timezone}).toISODate()!;return localDate>=p.start&&localDate<p.end;
     })})):[...new Set(rows.map(r=>r.athlete))].map(id=>({name:rows.find(r=>r.athlete===id)!.name,rows:rows.filter(r=>r.athlete===id)}));
   const gains=groups.flatMap(g=>{

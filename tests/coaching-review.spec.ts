@@ -1,0 +1,49 @@
+import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { DateTime } from "luxon";
+import pg from "pg";
+import type { AskView } from "../lib/server/coaching";
+import type { Bootstrap,Dashboard } from "../lib/view";
+
+async function read<T>(pending:Promise<APIResponse>){
+  const r=await pending;
+  expect(r.ok(),`${r.status()} ${await r.text()}`).toBe(true);
+  return r.json() as Promise<T>;
+}
+const database=process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society";
+async function clubFor(request:APIRequestContext){
+  await read(request.post("/api/demo-login",{data:{email:"eli@iron.example"}}));
+  const {actor}=await read<Bootstrap>(request.get("/api/bootstrap"));
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Coach ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const get=(path:string)=>request.get(`/api/${path}${path.includes("?")?"&":"?"}club=${club}`);
+  const post=(path:string,data:object)=>request.post(`/api/${path}?club=${club}`,{data});
+  const {today}=await read<Dashboard>(get("dashboard"));
+  return {club,athlete:actor!.id,today,get,post};
+}
+
+test("overlapping upgrades score observations only during the enrolled version's active dates",async({request})=>{
+  const {club,athlete,today,post}=await clubFor(request);
+  const day=DateTime.fromISO(today,{zone:"UTC"});
+  const before=(days:number)=>day.minus({days}).toISODate()!;
+  const plan={title:"First block",start:before(14),weeks:4,weekdays:[1],exercises:[{kind:"strength",name:"Bench Press"}]};
+  const first=await read<{id:string}>(post("publish",plan));
+  await read(post("join-plan",{id:first.id}));
+  const db=new pg.Client({connectionString:database});
+  await db.connect();
+  try{
+    await db.query("update enrollments set created_at=$3 where athlete=$1 and plan_version=$2",[athlete,first.id,`${before(10)}T00:00:00Z`]);
+    const {rows:[{plan:planId}]}=await db.query<{plan:string}>("select plan from plan_versions where id=$1",[first.id]);
+    const replacement=await read<{id:string}>(post("publish",{...plan,plan:planId,expectedVersion:1,title:"Replacement block",start:before(7)}));
+    await read(post("join-plan",{id:replacement.id,replaceFuture:true}));
+    const fact=async(at:string,value:number)=>(await db.query<{id:string}>(`insert into observations(club,athlete,metric,protocol,attempt,value,performed_at,visibility,source)
+      values($1,$2,'bench-press','estimated-v1','best',$3,$4,'private','manual') returning id`,[club,athlete,value,at])).rows[0].id;
+    await fact(`${before(12)}T01:00:00Z`,50);
+    const oldFirst=await fact(`${before(8)}T01:00:00Z`,100),oldLast=await fact(`${before(1)}T01:00:00Z`,110);
+    const newFirst=await fact(`${today}T00:01:00Z`,200),newLast=await fact(`${today}T00:02:00Z`,250);
+    const answer=await read<AskView>(post("coaching-ask",{kind:"blocks",metric:"bench-press",from:before(14),to:today}));
+    expect(answer.rows).toMatchObject([
+      {name:"Replacement block",id:newLast,value:25,baseline:{id:newFirst}},
+      {name:"First block",id:oldLast,value:10,baseline:{id:oldFirst}},
+    ]);
+  }finally{await db.end();}
+});
