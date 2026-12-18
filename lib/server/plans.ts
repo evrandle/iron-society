@@ -222,7 +222,7 @@ async function lockedMeetup(client:PoolClient,c:ClubContext,id:string){
   if(!group)throw new Problem(404,"Upcoming meetup not found.");
   return group;
 }
-async function groupOccurrence(client:PoolClient,club:string,group:GroupSession,athlete:string,mode:string,attending:boolean,replace:boolean){
+async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezone">,group:GroupSession,athlete:string,mode:string,attending:boolean,replace:boolean){
   const {rows:[existing]}=await client.query<{id:string;status:string;started:boolean}>(`select o.id,o.status,
     exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded') started
     from occurrences o where o.group_workout=$1 and o.athlete=$2`,[group.id,athlete]);
@@ -235,15 +235,17 @@ async function groupOccurrence(client:PoolClient,club:string,group:GroupSession,
   if(existing&&existing.status!=="superseded"&&!replace)return;
   const source=group.workout;
   const overrides=source.kind==="plan"?(await client.query<{load_overrides_g:Record<string,number>}>(
-    "select load_overrides_g from enrollments where club=$1 and athlete=$2 and plan_version=$3",[club,athlete,source.id])).rows[0]?.load_overrides_g:{};
-  const prescription=JSON.stringify({units:mode,exercises:await scaleExercises(client,{id:club,athlete},source.exercises,source.units,mode,overrides??{})});
+    "select load_overrides_g from enrollments where club=$1 and athlete=$2 and plan_version=$3",[c.id,athlete,source.id])).rows[0]?.load_overrides_g:{};
+  const prescription=JSON.stringify({units:mode,exercises:await scaleExercises(client,{id:c.id,athlete},source.exercises,source.units,mode,overrides??{})});
   if(existing){
     await client.query(`update occurrences set prescription=$2,version=version+1,
+      committed_at=case when status='superseded' and superseded_at <= (date_trunc('week',original_due)::timestamp at time zone $3)
+        then $4 else committed_at end,
       status=case when status='superseded' then 'scheduled'::occurrence_status else status end,superseded_at=null
-      where id=$1`,[existing.id,prescription]);
+      where id=$1`,[existing.id,prescription,c.timezone,now()]);
   }else{
     await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,group_workout)
-      values($1,$2,$3,$4,$4,$5,$6,$7)`,[club,athlete,group.title,group.due,prescription,now(),group.id]);
+      values($1,$2,$3,$4,$4,$5,$6,$7)`,[c.id,athlete,group.title,group.due,prescription,now(),group.id]);
   }
 }
 export async function setMeetupWorkout(c:ClubContext,input:z.infer<typeof groupWorkoutInput>){
@@ -256,7 +258,7 @@ export async function setMeetupWorkout(c:ClubContext,input:z.infer<typeof groupW
     const {rows}=await client.query<{id:string;units:string}>(`select a.id,a.units from group_rsvps r join athletes a on a.id=r.athlete
       join memberships m on (m.club,m.athlete)=(r.club,r.athlete) and m.status='active'
       where r.group_workout=$1 and r.attending order by a.id for update of a`,[group.id]);
-    for(const a of rows)await groupOccurrence(client,c.id,group,a.id,a.units,true,true);
+    for(const a of rows)await groupOccurrence(client,c,group,a.id,a.units,true,true);
     return {id:group.id};
   });
 }
@@ -268,6 +270,6 @@ export async function rsvp(c:ClubContext,id:string,attending:boolean) {
     if(!athlete)throw new Problem(403,"Club membership is no longer active.");
     await client.query(`insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,$4)
       on conflict(group_workout,athlete) do update set attending=excluded.attending`,[id,c.id,c.athlete,attending]);
-    await groupOccurrence(client,c.id,group,c.athlete,athlete.units,attending,false);
+    await groupOccurrence(client,c,group,c.athlete,athlete.units,attending,false);
   });
 }

@@ -221,6 +221,19 @@ test("Thursday plan upgrades move a frozen session to Friday but keep unreplaced
     expect((await post(member,"start",{operation:randomUUID(),date:thursday,occurrence:dropped,title:"Dropped session",units:"imperial"})).status()).toBe(404);
     const view=await read<CompetitionView>(owner.get(`/api/competition?club=${club}&season=${season}`));
     expect(view.board[0].attendance).toEqual({completed:1,eligible:2,percent:50});
+
+    const {id:template}=await read<{id:string}>(post(owner,"template",{name:"Group strength",visibility:"club",
+      exercises:[{name:"Deadlift",kind:"strength",sets:1,reps:5,load:100,rest:0}]}));
+    const {id:meetup}=await read<{id:string}>(post(owner,"meetup",{title:"Late group RSVP",due:thursday,workout:{kind:"template",id:template}}));
+    const reply=(attending:boolean)=>read(post(member,"rsvp",{id:meetup,attending}));
+    await reply(true);
+    const groupSession=(await schedule()).occurrences.find(o=>o.mine&&o.title==="Late group RSVP")!;
+    await reply(false);
+    await db.query("update occurrences set committed_at='2026-12-12T20:00:00Z',superseded_at='2026-12-13T20:00:00Z' where id=$1",[groupSession.id]);
+    await reply(true);
+    expect((await schedule()).occurrences.filter(o=>o.mine&&o.title==="Late group RSVP").map(o=>o.id)).toEqual([groupSession.id]);
+    expect((await read<CompetitionView>(owner.get(`/api/competition?club=${club}&season=${season}`))).board[0].attendance)
+      .toEqual({completed:1,eligible:2,percent:50});
   }finally{
     server.kill();
     await Promise.all([...contexts.map(context=>context.dispose()),db.end()]);
