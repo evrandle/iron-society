@@ -15,8 +15,8 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   const [model,setModel]=useState<LocalWorkout|null>(initial??null),[error,setError]=useState(""),[denied,setDenied]=useState(false);
   const [busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[finishing,setFinishing]=useState(false),[conflict,setConflict]=useState<FullWorkout|null>(null);
   const [savingLocally,setSavingLocally]=useState(false);
-  const [offline,setOffline]=useState(false),[offlineReady,setOfflineReady]=useState(false),[clock,setClock]=useState(0),[title,setTitle]=useState(""),[date,setDate]=useState("");
-  const [visibility,setVisibility]=useState<Profile["sharing"]>(profile.sharing),[expanded,setExpanded]=useState("");
+  const [offline,setOffline]=useState(false),[offlineReady,setOfflineReady]=useState(false),[clock,setClock]=useState(0),[title,setTitle]=useState(initial?.workout.title??""),[date,setDate]=useState(initial?.workout.local_date??"");
+  const [visibility,setVisibility]=useState<Profile["sharing"]>(initial?.pending?.visibility??profile.sharing),[expanded,setExpanded]=useState("");
   const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false),localWrite=useRef(0);
   const track=useCallback((next:LocalWorkout|null)=>{current.current=next;setModel(next);},[]);
   const persist=useCallback(async(next:LocalWorkout)=>{
@@ -61,11 +61,19 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   },[id,club,profile,track,persist]);
   useEffect(()=>{
     function network(){setOffline(!navigator.onLine);}
-    queueMicrotask(()=>{network();if(!initial) void load();});
+    queueMicrotask(()=>{
+      network();setClock(Date.now());
+      if(!initial) void load();
+      else void local<LocalWorkout>("get",id).then(stored=>{
+        if(stored&&stored.profile.id===profile.id&&stored.club.id===club.id){
+          track(stored);setTitle(stored.workout.title);setDate(stored.workout.local_date);setVisibility(stored.pending?.visibility??profile.sharing);
+        }
+      }).catch(()=>undefined);
+    });
     window.addEventListener("online",network);window.addEventListener("offline",network);
     const interval=setInterval(()=>setClock(Date.now()),500);
     return()=>{window.removeEventListener("online",network);window.removeEventListener("offline",network);clearInterval(interval);};
-  },[initial,load]);
+  },[club.id,id,initial,load,profile.id,profile.sharing,track]);
   const active=model?.workout.status==="active";
   useEffect(()=>{if(active&&navigator.onLine) void prepareOffline().then(setOfflineReady);},[active]);
 
@@ -74,10 +82,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     if(!pending?.pending||saving.current||!navigator.onLine)return;
     setBusy(true);setError("");saving.current=true;
     try {
-      const result=await api<{version:number;milestones:string[]}>("finish",club.id,{id,version:pending.workout.version,draft:pending.draft,...pending.pending});
-      const summary=summarize(pending.draft), finished={...pending.workout,status:"completed" as const,version:result.version,
+      const clean=sanitizeDraft(pending.draft);
+      const result=await api<{version:number;milestones:string[]}>("finish",club.id,{id,version:pending.workout.version,draft:clean,...pending.pending});
+      const summary=summarize(clean), finished={...pending.workout,status:"completed" as const,version:result.version,
         visibility:pending.pending.visibility,volume_g:String(summary.volume),distance_mm:String(summary.distance),finished_at:new Date().toISOString(),milestones:result.milestones};
-      track({...pending,workout:finished,dirty:false,pending:undefined});setFinishing(false);
+      track({...pending,workout:finished,draft:clean,dirty:false,pending:undefined});setFinishing(false);
       await local("delete",id).catch(()=>undefined);void refresh().catch(()=>undefined);
     } catch(e) {
       if(e instanceof APIError&&e.status===409) {
@@ -92,9 +101,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     const timer=setTimeout(async()=>{
       const snapshot=current.current;
       if(!snapshot?.dirty||snapshot.pending||saving.current||!navigator.onLine) return;
+      if(snapshot.draft.rows.some(row=>!row.exercise.trim()||(row.done&&hasBlankNumbers(row)))) return;
       saving.current=true;
       try {
-        const {version}=await api<{version:number}>("draft",club.id,{id,version:snapshot.workout.version,draft:snapshot.draft});
+        const {version}=await api<{version:number}>("draft",club.id,{id,version:snapshot.workout.version,draft:sanitizeDraft(snapshot.draft)});
+        setError("");
         const next=current.current;
         if(next) await persist({...next,dirty:next.draft!==snapshot.draft||!!next.pending,workout:{...next.workout,version}});
       } catch(e) {
@@ -111,8 +122,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   const summary=summarize(details);
   const finished=details.rows.filter(row=>row.done).length;
   const dateTime=clock||Date.parse(workout.started_at);
-  const remaining=details.restEnd?Math.max(0,Math.ceil((details.restEnd-dateTime)/1000)):0;
-  const elapsed=Math.max(0,Math.floor(((workout.finished_at?Date.parse(workout.finished_at):details.pausedAt??dateTime)-Date.parse(workout.started_at)-details.pausedMs)/1000));
+  const timerNow=details.pausedAt??dateTime;
+  const remaining=details.restEnd?Math.max(0,Math.ceil((details.restEnd-timerNow)/1000)):0;
+  const elapsed=Math.max(0,Math.floor(((workout.finished_at?Date.parse(workout.finished_at):timerNow)-Date.parse(workout.started_at)-details.pausedMs)/1000));
+  const uniqueExercises=[...new Set(details.rows.map(row=>row.exercise.trim()).filter(Boolean))];
+  const setsHeading=uniqueExercises.length===1?uniqueExercises[0]:"Exercises";
   function patch(update:Partial<Draft>){
     const item=current.current;
     if(!item)return;
@@ -127,12 +141,17 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
   function add(kind:SetRow["kind"]){const row=blankRow({name:kind==="strength"?"Bench press":"Run",kind,sets:1,reps:5,rest:90});patch({rows:[...current.current!.draft.rows,row]});setExpanded(row.id);}
   async function finish(){
     const snapshot=current.current;
-    if(!snapshot||summary.observations.length===0&&!details.rows.some(row=>row.done&&(row.kind==="cardio"?row.seconds>0:row.reps>0))){setError("Complete at least one set or cardio segment first.");return;}
+    if(!snapshot) return;
+    if(details.rows.some(row=>!row.exercise.trim())){setError("Enter an exercise name for every set.");return;}
+    if(details.rows.some(row=>row.done&&hasBlankNumbers(row))){setError("Enter numeric values for every completed set before saving.");return;}
+    const clean=sanitizeDraft(details);
+    const cleanSummary=summarize(clean);
+    if(cleanSummary.observations.length===0&&!clean.rows.some(row=>row.done&&(row.kind==="cardio"?row.seconds>0:row.reps>0))){setError("Complete at least one set or cardio segment first.");return;}
     if(editing) {
       setBusy(true);setError("");
-      try{await api("edit",club.id,{id,version:workout.version,draft:details,operation:crypto.randomUUID(),visibility,date,title});await local("delete",id).catch(()=>undefined);setEditing(false);await load();void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+      try{await api("edit",club.id,{id,version:workout.version,draft:clean,operation:crypto.randomUUID(),visibility,date,title});await local("delete",id).catch(()=>undefined);await load();setEditing(false);void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
     } else if(!snapshot.pending){
-      await persist({...snapshot,dirty:true,pending:{operation:crypto.randomUUID(),visibility}});
+      await persist({...snapshot,draft:clean,dirty:true,pending:{operation:crypto.randomUUID(),visibility}});
       if(navigator.onLine) await complete();
     } else await complete();
   }
@@ -144,51 +163,94 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     {pending&&!conflict&&<section className="card card-pad"><h2>Finish queued</h2><p>Your workout is saved on this device. Return online to finish automatically or retry manually.</p>{!offline&&<button className="button" onClick={()=>void complete()} disabled={busy}>Retry Finish</button>}</section>}
     {active&&<div className="workout-strip"><div><Icon name="clock"/><span><small>ELAPSED TIME</small><strong>{formatTime(elapsed)}</strong></span></div><div><Icon name="check"/><span><small>SETS COMPLETE</small><strong>{finished} / {details.rows.length}</strong></span></div>
      <div><Icon name="clock"/><span><small>REST TIMER</small><strong>{formatTime(remaining)}</strong></span></div></div>}
-    {active&&canEdit&&<div className="timer-actions"><button className="button" onClick={()=>{const stamp=wallClock();patch(details.pausedAt?{pausedAt:null,pausedMs:details.pausedMs+stamp-details.pausedAt}:{pausedAt:stamp});}}>{details.pausedAt?"Resume":"Pause"}</button>
-      <button className="button" onClick={()=>patch({restEnd:Math.max(details.restEnd??0,Date.now())+30000})}>+30s rest</button>{remaining>0&&<button className="button" onClick={()=>patch({restEnd:null})}>Skip rest</button>}</div>}
+    {active&&canEdit&&<div className="timer-actions"><button className="button" onClick={()=>{const stamp=wallClock();if(details.pausedAt){const delta=Math.max(0,stamp-details.pausedAt);patch({pausedAt:null,pausedMs:details.pausedMs+delta,restEnd:details.restEnd&&details.restEnd>details.pausedAt?details.restEnd+delta:details.restEnd});}else patch({pausedAt:stamp});}}>{details.pausedAt?"Resume":"Pause"}</button>
+      <button className="button" onClick={()=>patch({restEnd:Math.max(details.restEnd??0,details.pausedAt??Date.now())+30000})}>+30s rest</button>{remaining>0&&<button className="button" onClick={()=>patch({restEnd:null})}>Skip rest</button>}</div>}
     {!active&&!editing&&<section className="card card-pad"><div className="section-line"><h2>Session summary</h2><Icon name="check"/></div>
       {!!workout.milestones?.length&&<p className="tag record"><Icon name="record" size={14}/> New personal record · {workout.milestones.join(", ").replaceAll("-"," ")}</p>}
       <div className="summary-grid"><div><b>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</b><small>Work volume</small></div><div><b>{finished}</b><small>Completed sets / segments</small></div>{summary.moving>0&&<div><b>{formatTime(summary.moving)}</b><small>Moving time · {formatNumber(fromMillimeters(summary.distance,details.units),2)} {unitD}</small></div>}</div>
       {summary.observations.map(item=><p key={`${item.metric}:${item.protocol}`}>{item.metric.replaceAll("-"," ")} · {item.protocol==="strict-v1"?item.value:`${formatNumber(fromGrams(item.value,details.units),1)} ${unit}`} {item.protocol==="estimated-v1"?"estimated max":item.protocol==="tested-v1"?"tested single":"strict reps"}</p>)}
       <div className="actions"><button className="button" onClick={()=>setEditing(true)}>Edit workout</button><Link href="/calendar" className="button">Next scheduled session</Link></div></section>}
     {editing&&<section className="card card-pad form-grid"><label>Workout title<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Workout date<input type="date" value={date} max={today} onChange={e=>setDate(e.target.value)}/></label></section>}
-    <section className="card card-pad sets"><div className="section-line"><div><span className="eyebrow">{active?"THE WORKING SETS":"SESSION LOG"}</span><h2>{details.rows[0]?.exercise||"Exercises"}</h2></div><span className="tag">{unit.toUpperCase()} / {unitD.toUpperCase()}</span></div>
+    <section className="card card-pad sets"><div className="section-line"><div><span className="eyebrow">{active?"THE WORKING SETS":"SESSION LOG"}</span><h2>{setsHeading}</h2></div><span className="tag">{unit.toUpperCase()} / {unitD.toUpperCase()}</span></div>
       {details.rows.length===0&&<Empty>Add a lift or cardio segment to start logging.</Empty>}
       {details.rows.map((row,index)=>{const previous=latest[row.exercise];
         return <div key={row.id} className={`set-row ${row.done?"set-done":""}`}>
           {(index===0||row.exercise!==details.rows[index-1].exercise)&&<p className="set-exercise"><b>{row.exercise}</b> {previous&&<span>Last: {formatNumber(fromGrams(toGrams(previous.load,previous.units),details.units),1)} {unit} × {previous.reps}</span>}</p>}
           <div className="set-line">
             <button className="icon-button set-details" aria-label={`Details for set ${index+1}`} onClick={()=>setExpanded(expanded===row.id?"":row.id)}>{index+1}</button>
-            {canEdit?<>{row.kind==="strength"?<><NumberField label={`Load (${unit})`} value={row.load} step={0.01} onChange={load=>rowPatch(row.id,{load})}/><NumberField label="Reps" value={row.reps} onChange={reps=>rowPatch(row.id,{reps})}/></>:
-            <><NumberField label={`Distance (${unitD})`} value={row.distance} step={0.001} onChange={distance=>rowPatch(row.id,{distance})}/><NumberField label="Time (sec)" value={row.seconds} onChange={seconds=>rowPatch(row.id,{seconds})}/></>}
+            {canEdit?<>{row.kind==="strength"?<><NumberField label={`Load (${unit})`} value={row.load} step={0.01} max={2000} onChange={load=>rowPatch(row.id,{load})}/><NumberField label="Reps" value={row.reps} max={200} onChange={reps=>rowPatch(row.id,{reps})}/></>:
+            <><NumberField label={`Distance (${unitD})`} value={row.distance} step={0.001} max={1000} onChange={distance=>rowPatch(row.id,{distance})}/><NumberField label="Time (sec)" value={row.seconds} max={86400} onChange={seconds=>rowPatch(row.id,{seconds})}/></>}
             <button className="icon-button complete" aria-label={row.done?`Uncheck set ${index+1}`:`Complete set ${index+1}`} aria-pressed={row.done} disabled={Boolean(details.pausedAt)} onClick={()=>check(row,Date.now())}><Icon name="check"/></button></>:<><span>{row.kind==="strength"?`${row.load} ${unit}`:`${row.distance} ${unitD}`}</span><span>{row.kind==="strength"?`${row.reps} reps`:formatTime(row.seconds)}</span><span>{row.done?<Icon name="check"/>:"—"}</span></>}
           </div>
           {expanded===row.id&&<div className="set-expanded">{canEdit?<><div className="form-grid"><label>Exercise<input value={row.exercise} onChange={e=>rowPatch(row.id,{exercise:e.target.value})}/></label><label>Set type<select value={row.type} onChange={e=>rowPatch(row.id,{type:e.target.value as SetRow["type"]})}><option value="work">Work set</option><option value="warmup">Warm-up</option>{row.kind==="strength"&&<option value="tested">Explicit tested single</option>}</select></label>
-          {row.kind==="strength"?<><NumberField label="RPE (optional)" value={row.effort??NaN} onChange={effort=>rowPatch(row.id,{effort:Number.isNaN(effort)?undefined:effort})} step={0.5}/><NumberField label="Failed reps" value={row.failed??0} onChange={failed=>rowPatch(row.id,{failed})}/></>:<><label className="checkline"><input type="checkbox" checked={row.indoor??false} onChange={e=>rowPatch(row.id,{indoor:e.target.checked})}/>Indoor</label><NumberField label="Average heart rate (private)" value={row.averageHR??NaN} min={20} onChange={averageHR=>rowPatch(row.id,{averageHR:Number.isNaN(averageHR)?undefined:averageHR})}/>
-            <NumberField label="Elevation gain (m)" value={row.elevation??NaN} onChange={elevation=>rowPatch(row.id,{elevation:Number.isNaN(elevation)?undefined:elevation})}/></>}</div>
+          {row.kind==="strength"?<><NumberField label="RPE (optional)" value={row.effort??NaN} max={10} onChange={effort=>rowPatch(row.id,{effort:Number.isNaN(effort)?undefined:effort})} step={0.5}/><NumberField label="Failed reps" value={row.failed??0} max={200} onChange={failed=>rowPatch(row.id,{failed})}/></>:<><label className="checkline"><input type="checkbox" checked={row.indoor??false} onChange={e=>rowPatch(row.id,{indoor:e.target.checked})}/>Indoor</label><NumberField label="Average heart rate (private)" value={row.averageHR??NaN} min={20} max={300} onChange={averageHR=>rowPatch(row.id,{averageHR:Number.isNaN(averageHR)?undefined:averageHR})}/>
+            <NumberField label="Elevation gain (m)" value={row.elevation??NaN} min={-10000} max={100000} onChange={elevation=>rowPatch(row.id,{elevation:Number.isNaN(elevation)?undefined:elevation})}/></>}</div>
           {row.kind==="strength"&&<PlateCalculator load={row.load} unit={unit}/>}
-          <div className="actions"><button className="button" onClick={()=>patch({rows:[...details.rows.slice(0,index+1),{...row,id:crypto.randomUUID(),done:false},...details.rows.slice(index+1)]})}>Duplicate set</button><button className="button danger" onClick={()=>patch({rows:details.rows.filter(item=>item.id!==row.id)})}>Remove set</button></div></>:<p>{row.type==="warmup"?"Warm-up":row.type==="tested"?"Tested single":"Work set"}</p>}</div>}
+          <div className="actions"><button className="button" onClick={()=>patch({rows:[...details.rows.slice(0,index+1),{...row,id:crypto.randomUUID(),done:false},...details.rows.slice(index+1)]})}>Duplicate set</button><button className="button danger" onClick={()=>patch({rows:details.rows.filter(item=>item.id!==row.id)})}>Remove set</button></div></>:<p>{setDetailsSummary(row)}</p>}</div>}
         </div>;})}
       {canEdit&&<div className="actions"><button className="button" onClick={()=>add("strength")}><Icon name="plus"/>Add lift</button><button className="button" onClick={()=>add("cardio")}><Icon name="plus"/>Add cardio</button></div>}
-      {canEdit&&<label className="notes">Private notes<textarea value={details.note} onChange={e=>patch({note:e.target.value})} maxLength={4000}/></label>}
+      {canEdit?<label className="notes">Private notes<textarea value={details.note} onChange={e=>patch({note:e.target.value})} maxLength={4000}/></label>:details.note.trim()?<div className="read-notes"><span className="eyebrow">PRIVATE NOTES</span><p>{details.note}</p></div>:null}
     </section>
     {canEdit&&<section className="card card-pad workout-footer">
       <div><strong>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</strong><small>Work volume · {finished} logged</small>{active&&offlineReady&&<small aria-live="polite">{savingLocally?"Saving to this device…":"Offline logging ready"}</small>}</div>
       {editing||finishing?<div className="finish-controls"><label>Workout visibility<select value={visibility} onChange={e=>setVisibility(e.target.value as Profile["sharing"])}><option value="club">Share summary with club</option><option value="private">Only me</option></select></label>
-       <p className="meta">Shared: workout title, volume, distance and records. Notes and heart rate are always private.</p><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div>:
+       <p className="meta">Shared: workout title, volume, distance and records. Notes and heart rate are always private.</p><div className="actions"><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div></div>:
        <button className="button button-primary" onClick={()=>setFinishing(true)}><Icon name="check"/>Finish workout</button>}
-      <button className="text-button danger" onClick={()=>{if(confirm(active?"Discard this workout and all its sets?":"Delete this workout and retract its shared records?"))void api("discard",club.id,{id}).then(async()=>{await local("delete",id);void refresh();navigate("/train");}).catch(e=>setError(e.message));}}>{active?"Discard workout":"Delete workout"}</button>
+      <button className="text-button danger" disabled={busy||offline} title={offline?(active?"Reconnect to discard":"Reconnect to delete"):undefined} onClick={()=>{if(confirm(active?"Discard this workout and all its sets?":"Delete this workout and retract its shared records?"))void api("discard",club.id,{id}).then(async()=>{await local("delete",id);void refresh();navigate("/train");}).catch(e=>setError(e.message));}}>{active?"Discard workout":"Delete workout"}</button>
     </section>}
   </div>;
+}
+function hasBlankNumbers(row:SetRow){
+  return row.kind==="strength"?!Number.isFinite(row.load)||!Number.isFinite(row.reps):!Number.isFinite(row.distance)||!Number.isFinite(row.seconds);
+}
+function clamp(value:number,min:number,max:number,fallback=0){
+  if(!Number.isFinite(value)) return fallback;
+  return Math.max(min,Math.min(max,value));
+}
+function sanitizeDraft(input:Draft):Draft{
+  return {
+    ...input,
+    rows:input.rows.map(row=>{
+      const effort=row.effort!==undefined&&Number.isFinite(row.effort)?clamp(row.effort,0,10):undefined;
+      const averageHR=row.averageHR!==undefined&&Number.isFinite(row.averageHR)&&row.averageHR>=20&&row.averageHR<=300?Math.round(row.averageHR):undefined;
+      const elevation=row.elevation!==undefined&&Number.isFinite(row.elevation)?clamp(row.elevation,-10000,100000):undefined;
+      const failed=row.failed!==undefined&&Number.isFinite(row.failed)?Math.round(clamp(row.failed,0,200)):undefined;
+      return {
+        ...row,
+        load:clamp(row.load,0,2000),
+        reps:Math.round(clamp(row.reps,0,200)),
+        distance:clamp(row.distance,0,1000),
+        seconds:clamp(row.seconds,0,86400),
+        rest:Math.round(clamp(row.rest,0,3600)),
+        effort,
+        averageHR,
+        elevation,
+        failed
+      };
+    })
+  };
+}
+function setDetailsSummary(row:SetRow){
+  const parts=[row.type==="warmup"?"Warm-up":row.type==="tested"?"Tested single":"Work set"];
+  if(row.kind==="strength") {
+    if(row.effort!==undefined) parts.push(`RPE ${row.effort}`);
+    if(row.failed) parts.push(`${row.failed} failed`);
+  } else {
+    if(row.indoor) parts.push("Indoor");
+    if(row.averageHR!==undefined) parts.push(`${row.averageHR} bpm avg HR (private)`);
+    if(row.elevation!==undefined) parts.push(`${row.elevation} m elevation`);
+  }
+  return parts.join(" · ");
 }
 function PlateCalculator({load,unit}:{load:number;unit:string}){
   const [bar,setBar]=useState(unit==="kg"?20:45);
   const [inventory,setInventory]=useState(()=>(unit==="kg"?[25,20,15,10,5,2.5,1.25]:[45,35,25,10,5,2.5,1.25]).map(weight=>({weight,pairs:weight>=35?4:2})));
-  const {plates,achieved}=platesFor(load,bar,inventory);
-  return <details><summary>Plate calculator</summary><NumberField label={`Bar (${unit})`} value={bar} onChange={setBar} step={0.25}/>
+  const validLoad=Number.isFinite(load);
+  const {plates,achieved}=platesFor(validLoad?load:NaN,bar,inventory);
+  return <details className="plate-calc"><summary>Plate calculator</summary><div className="plate-calc-body"><NumberField label={`Bar (${unit})`} value={bar} onChange={setBar} step={0.25}/>
     <fieldset className="form-grid"><legend>Plate pairs available</legend>{inventory.map((plate,idx)=><NumberField key={plate.weight} label={`${plate.weight} ${unit} pairs`} value={plate.pairs}
       onChange={pairs=>setInventory(inventory.map((row,i)=>i===idx?{...row,pairs:Number.isFinite(pairs)?Math.max(0,Math.min(20,Math.floor(pairs))):0}:row))}/>)}</fieldset>
     <p>{plates.length?`Per side: ${plates.map(plate=>`${plate.pairs} × ${plate.weight} ${unit}`).join(", ")}`:"No plates per side"}</p>
-    <p className="meta">{Number.isFinite(achieved)?`${achieved} ${unit} total`:"Enter a bar weight"}{achieved!==load&&Number.isFinite(achieved)?" · exact load unavailable":""}</p>
-  </details>;
+    <p className="meta">{!Number.isFinite(bar)?"Enter a bar weight":!validLoad?"Enter a load":`${achieved} ${unit} total${achieved!==load?" · exact load unavailable":""}`}</p>
+  </div></details>;
 }

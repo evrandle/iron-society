@@ -24,8 +24,8 @@ export function useRevealHeading(){
 }
 export function Empty({children}:{children:ReactNode}){return <div className="empty">{children}</div>;}
 export function State({title,children}:{title:string;children?:ReactNode}){return <section className="card state" role="status"><h2>{title}</h2>{children}</section>;}
-export function NumberField({label,value,onChange,step=1,min=0}:{label:string;value:number;onChange:(value:number)=>void;step?:number;min?:number}) {
-  return <label>{label}<input type="number" value={Number.isNaN(value)?"":value} min={min} step={step} onChange={e=>onChange(e.target.value===""?NaN:Number(e.target.value))}/></label>;
+export function NumberField({label,value,onChange,step=1,min=0,max}:{label:string;value:number;onChange:(value:number)=>void;step?:number;min?:number;max?:number}) {
+  return <label>{label}<input type="number" value={Number.isNaN(value)?"":value} min={min} max={max} step={step} onChange={e=>onChange(e.target.value===""?NaN:Number(e.target.value))}/></label>;
 }
 export function Form({children,submit,label="Save",className,success}:{children?:ReactNode;submit:(data:FormData)=>Promise<unknown>;label?:string;className?:string;success?:string}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false);
