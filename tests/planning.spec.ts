@@ -65,6 +65,12 @@ for(const viewport of [{width:360,height:800,name:"mobile"},{width:1440,height:9
       const rejected=await post("template",{name:"Validation check",visibility:"private",exercises:[{...exercises[0],sets:1.5}]});
       expect(rejected.status()).toBe(400);
       expect(await rejected.json()).toEqual({error:"Exercise 1: Sets or repeats must be a whole number."});
+      await sets.fill("1");
+      await editor.getByLabel("Rest (seconds)",{exact:true}).fill("0");
+      const saved=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/template"&&response.ok());
+      await button("Save template").click();
+      await saved;
+      await expect.poll(async()=>(await dashboard()).templates.find(row=>row.name==="Validation check")?.exercises[0].rest).toBe(0);
       await go("Calendar");await button("Next week").click();
       const grid=page.locator(viewport.name==="mobile"?".mobile-agenda":".week-grid");
       const sessions=grid.getByRole("button",{name:title,exact:true});

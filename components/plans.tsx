@@ -119,7 +119,7 @@ function PlanEditor({kind,template,plan,seed,close,today,profile,action}:{kind:"
       <ExerciseNum label="Duration (seconds)" value={row.seconds} change={seconds=>patch(i,{seconds})}/><label>Target pace<input value={row.pace??""} onChange={e=>patch(i,{pace:e.target.value})}/></label>
       <ExerciseNum label="% of mile speed (optional)" value={row.paceFraction===undefined?undefined:row.paceFraction*100} change={paceFraction=>patch(i,{paceFraction:paceFraction===undefined?undefined:paceFraction/100})}/>
       <ExerciseNum label="Heart-rate zone" value={row.zone} min={1} change={zone=>patch(i,{zone})}/></>}
-      <ExerciseNum label="Rest (seconds)" value={row.rest} min={1} step={1} change={rest=>patch(i,{rest:rest??1})}/>
+      <ExerciseNum label="Rest (seconds)" value={row.rest} step={1} change={rest=>patch(i,{rest:rest??0})}/>
       <label>Substitutions<input value={row.substitutions??""} onChange={e=>patch(i,{substitutions:e.target.value})}/></label>
       </div><label>Instructions<textarea value={row.instructions??""} onChange={e=>patch(i,{instructions:e.target.value})}/></label>
       <div className="actions"><button type="button" className="button" disabled={i===0} onClick={()=>reorder(i,-1)}>Move up</button><button type="button" className="button" disabled={i===rows.length-1} onClick={()=>reorder(i,1)}>Move down</button><button type="button" className="button" disabled={rows.length===1} onClick={()=>setRows(rows.filter((_,index)=>index!==i))}>Remove</button></div>
