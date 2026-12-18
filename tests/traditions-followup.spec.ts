@@ -172,3 +172,20 @@ test("team averages and rankings omit pending and excluded challenge results",as
     expect((await teams())[0]).toMatchObject({team:"Forge",members:2,score:null,rank:null});
   }finally{await other.dispose();}
 });
+
+test("published distance milestones appear in every challenge format",async({page})=>{
+  const request=page.request;
+  await read(request.post("/api/demo-login",{data:{email:"eli@iron.example"}}));
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Milestones ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const {today}=await read<Dashboard>(request.get(`/api/dashboard?club=${club}`));
+  const formats=["solo","head-to-head","team","cooperative"];
+  for(const format of formats)await read(request.post(`/api/club-event?club=${club}`,{data:{name:`Distance ${format}`,starts:today,ends:today,
+    rules:{kind:"challenge",format,teams:format==="team"?["Forge","Anvil"]:undefined,participants:[],measure:{mode:"distance",miles:20,milestones:[5,15]}}}}));
+  await page.goto(`/home/club/${club}`);
+  await page.getByRole("navigation",{name:"Primary",exact:true}).getByRole("link",{name:"Compete",exact:true}).click();
+  await page.getByRole("button",{name:"Traditions",exact:true}).click();
+  for(const format of formats){
+    const card=page.locator("section.card").filter({has:page.getByRole("heading",{name:`Distance ${format}`,exact:true})});
+    await expect(card.getByText(format==="cooperative"?"5 mi: upcoming · 15 mi: upcoming":"Milestones: 5 mi · 15 mi",{exact:true})).toBeVisible();
+  }
+});

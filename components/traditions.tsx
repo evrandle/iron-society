@@ -72,8 +72,10 @@ function EventCard({e,data,club,me,mutate}:{e:Event;data:TraditionsView;club:Clu
       {r.bounty&&<p>Honorary bounty: {r.bounty}</p>}
       <p className="meta">{r.format} · {r.measure.mode} · {r.measure.mode==="checklist"?"Self-attested checklist":"Shared results only"}</p>
       {r.measure.mode==="distance"&&<><h3>{r.measure.from&&r.measure.to?`${r.measure.from} → ${r.measure.to}`:"Distance progress"} · {r.format==="cooperative"&&`${amount(e.totalMiles)} / `}{amount(r.measure.miles)} mi target</h3>
-        {r.format==="cooperative"&&<><progress max={r.measure.miles} value={Math.min(e.totalMiles,r.measure.miles)} aria-label="Distance progress"/>
-          {r.measure.milestones.length>0&&<p>{r.measure.milestones.map(n=>`${n} mi: ${e.totalMiles>=n?"reached":"upcoming"}`).join(" · ")}</p>}</>}
+        {r.format==="cooperative"&&<progress max={r.measure.miles} value={Math.min(e.totalMiles,r.measure.miles)} aria-label="Distance progress"/>}
+        {r.measure.milestones.length>0&&<p>{r.format==="cooperative"?
+          r.measure.milestones.map(n=>`${n} mi: ${e.totalMiles>=n?"reached":"upcoming"}`).join(" · "):
+          `Milestones: ${r.measure.milestones.map(n=>`${n} mi`).join(" · ")}`}</p>}
         <ul>{e.contributions.map(row=><li key={row.athlete}>{row.name}: {amount(row.miles)} mi</li>)}</ul></>}
       {r.measure.mode==="conditions"&&<ul>{r.measure.conditions.map((rule,i)=><li key={i}>{standards[rule.metric].name} · {rule.target} · {rule.protocol}</li>)}</ul>}
       {(r.measure.mode==="best"||r.measure.mode==="improvement")&&<p>{standards[r.measure.metric].name} · {r.measure.protocol}{r.measure.mode==="improvement"&&` · target ${r.measure.target}%`}</p>}
