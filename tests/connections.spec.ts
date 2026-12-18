@@ -159,10 +159,18 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     await connect("test-code");
     await read(post("connection-action",{provider:"strava",operation:"retry"}));
     const old=(await history()).items.find(w=>w.title==="Provider run")!;
+    const stale=await read<FullWorkout>(get(`workout?id=${old.id}`));
+    activity.name="Provider revision";
+    await read(post("connection-action",{provider:"strava",operation:"retry"}));
     const original=await read<FullWorkout>(get(`workout?id=${old.id}`));
+    expect(original).toMatchObject({title:"Provider revision",version:stale.version+1});
+    expect((await post("edit",{id:old.id,version:stale.version,operation:randomUUID(),title:"Stale correction",visibility:"private",draft:stale.draft})).status()).toBe(409);
+    await read(post("connection-action",{provider:"strava",operation:"retry"}));
+    expect((await read<FullWorkout>(get(`workout?id=${old.id}`))).version).toBe(original.version);
     await read(post("edit",{id:old.id,version:original.version,operation:randomUUID(),title:"Corrected first account run",visibility:"private",
       draft:{...original.draft,note:"My private correction"}}));
     await read(post("connection-action",{provider:"strava",operation:"disconnect"}));
+    activity.name="Provider run";
     await connect("second-owner");
     additionalPage=true;
     const previousPages=pages;

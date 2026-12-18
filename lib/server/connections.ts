@@ -75,7 +75,7 @@ async function removedActivity(client:PoolClient,c:Connection,external:string){
 }
 export async function storeActivity(client:PoolClient,c:Connection,input:Activity){
   if(input.seconds<=0||+input.start>+now()+5*60_000)return;
-  const {rows:[existing]}=await client.query<{workout:string|null;state:string}>(`select a.workout,a.state from connected_activities a
+  const {rows:[existing]}=await client.query<{workout:string|null;state:string;workout_version:number}>(`select a.workout,a.state,a.workout_version from connected_activities a
     where a.connection=$1 and a.external_id=$2 for update`,[c.id,input.external]);
   if(existing?.state==="dismissed"||(existing?.state==="removed"&&c.provider==="apple-health"))return;
   const local=DateTime.fromJSDate(input.start,{zone:c.timezone}).toISODate()!;
@@ -84,6 +84,7 @@ export async function storeActivity(client:PoolClient,c:Connection,input:Activit
   const details=draft.parse({units:"metric",rows:[{id:crypto.randomUUID(),exercise:input.sport,kind:"cardio",type:"work",done:true,
     load:null,reps:null,distance:meters/1_000_000,seconds:input.seconds,rest:0}]});
   let workout=id;
+  let workoutVersion=existing?.workout_version??1;
   if(id){
     const {rows:[current]}=await client.query<{status:string;version:number}>(`select status,version from workouts where id=$1 for update`,[id]);
     const merged=await client.query("select 1 from activity_reviews where imported=$1 and decision='merge'",[id]);
@@ -91,19 +92,26 @@ export async function storeActivity(client:PoolClient,c:Connection,input:Activit
       await client.query("update connected_activities set state='dismissed' where connection=$1 and external_id=$2",[c.id,input.external]);
       return;
     }
-    if(current?.version===1)await client.query(`update workouts set title=$2,performed_at=$3,local_date=$4,started_at=$3,
-      finished_at=$5,draft=$6,distance_mm=$7 where id=$1`,[id,input.name,input.start,local,new Date(+input.start+input.seconds*1000),JSON.stringify(details),meters]);
+    if(current?.version===workoutVersion){
+      const {rows:[updated]}=await client.query<{version:number}>(`update workouts set title=$2,performed_at=$3,local_date=$4,started_at=$3,
+        finished_at=$5,draft=$6,distance_mm=$7,version=version+1 where id=$1 and
+        (title,started_at,finished_at,distance_mm,draft#>>'{rows,0,exercise}') is distinct from
+        ($2::text,$3::timestamptz,$5::timestamptz,$7::bigint,$8::text) returning version`,
+        [id,input.name,input.start,local,new Date(+input.start+input.seconds*1000),JSON.stringify(details),meters,input.sport]);
+      if(updated)workoutVersion=updated.version;
+    }
   }else{
+    workoutVersion=1;
     const {rows:[saved]}=await client.query<{id:string}>(`insert into workouts(club,athlete,title,performed_at,local_date,timezone,
       started_at,finished_at,draft,distance_mm,status,visibility,private_provider)
       values($1,$2,$3,$4,$5,$6,$4,$7,$8,$9,'completed','private',$10) returning id`,
     [c.club,c.athlete,input.name,input.start,local,c.timezone,new Date(+input.start+input.seconds*1000),JSON.stringify(details),meters,c.provider]);
     workout=saved.id;
   }
-  await client.query(`insert into connected_activities(connection,club,athlete,external_id,workout,sport,started_at,seconds,meters)
-    values($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict(connection,external_id) do update set workout=excluded.workout,sport=excluded.sport,
-      started_at=excluded.started_at,seconds=excluded.seconds,meters=excluded.meters,state='present'`,
-  [c.id,c.club,c.athlete,input.external,workout,input.sport,input.start,input.seconds,input.meters]);
+  await client.query(`insert into connected_activities(connection,club,athlete,external_id,workout,sport,started_at,seconds,meters,workout_version)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict(connection,external_id) do update set workout=excluded.workout,sport=excluded.sport,
+      started_at=excluded.started_at,seconds=excluded.seconds,meters=excluded.meters,workout_version=excluded.workout_version,state='present'`,
+  [c.id,c.club,c.athlete,input.external,workout,input.sport,input.start,input.seconds,input.meters,workoutVersion]);
 }
 async function acceptStrava(client:PoolClient,c:Connection,value:unknown){
   const parsed=stravaActivity.safeParse(value);
