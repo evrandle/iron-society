@@ -135,7 +135,7 @@ export function Progress({data,profile,action,zone}:{data:Dashboard;profile:Prof
       </div>
     </Form></section>}
     <div className="form-grid progress-filters"><BenchmarkSelect metric={metric} onChange={selectBenchmark}/>
-    <label>Protocol<select value={protocol} onChange={e=>setProtocol(e.target.value)}>{benchmarkProtocols(metric).map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+    <label>History protocol<select value={protocol} onChange={e=>setProtocol(e.target.value)}>{benchmarkProtocols(metric).map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
     <label>History range<select value={range} onChange={e=>setRange(e.target.value)}><option value="7">Week</option><option value="30">Month</option><option value="90">Quarter</option><option value="365">Year</option><option value="all">Lifetime</option></select></label>
     <label>Compare with a friend<select value={friend?.id??""} onChange={e=>setOverlay(e.target.value)}><option value="">Just me</option>{data.members.filter(m=>m.id!==profile.id).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label></div>
     <div className="stat-grid mini">{[[ninety,"90-day best"],[lifetime,"All-time best"],[last,"Last result"]].map(([item,label])=><div className="stat" key={String(label)}><strong>{typeof item==="object"?display(item,profile.units):"—"}</strong><span>{String(label)}</span></div>)}</div>

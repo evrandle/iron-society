@@ -28,9 +28,19 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
       const workout=await api<FullWorkout>("workout",club.id,undefined,{id});
       setTitle(workout.title);setDate(workout.local_date);setVisibility(workout.status==="active"?profile.sharing:workout.visibility);
       const ownStored=stored?.profile.id===profile.id&&stored.club.id===club.id?stored:null;
-      if(workout.status==="active"&&ownStored?.dirty) {
+      if(ownStored?.dirty) {
+        if(workout.status==="completed"&&ownStored.pending){
+          try {
+            await api("finish",club.id,{id,version:ownStored.workout.version,draft:ownStored.draft,...ownStored.pending});
+            await local("delete",id).catch(()=>undefined);
+            track({club,profile,workout,draft:workout.draft,dirty:false});
+            return;
+          } catch(e) {
+            if(!(e instanceof APIError)||e.status!==409)throw e;
+          }
+        }
         track(ownStored);
-        if(workout.version!==ownStored.workout.version) setConflict(workout);
+        if(workout.status==="completed"||workout.version!==ownStored.workout.version) setConflict(workout);
       } else if(workout.status==="active") await persist({club,profile,workout,draft:workout.draft,dirty:false});
       else {
         await local("delete",id).catch(()=>undefined);
@@ -116,7 +126,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     if(!snapshot||summary.observations.length===0&&!details.rows.some(row=>row.done&&(row.kind==="cardio"?row.seconds>0:row.reps>0))){setError("Complete at least one set or cardio segment first.");return;}
     if(editing) {
       setBusy(true);setError("");
-      try{await api("edit",club.id,{id,version:workout.version,draft:details,operation:crypto.randomUUID(),visibility,date,title});setEditing(false);await load();void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+      try{await api("edit",club.id,{id,version:workout.version,draft:details,operation:crypto.randomUUID(),visibility,date,title});await local("delete",id).catch(()=>undefined);setEditing(false);await load();void refresh().catch(()=>undefined);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
     } else if(!snapshot.pending){
       await persist({...snapshot,dirty:true,pending:{operation:crypto.randomUUID(),visibility}});
       if(navigator.onLine) await complete();
@@ -126,7 +136,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial}:Pro
     <Link href="/train" className="text-link back"><Icon name="left" size={16}/> Back to Train</Link>
     <Header kicker={active?"WORKOUT IN PROGRESS":editing?"CORRECT A RESULT":"WORKOUT COMPLETE"} title={workout.title} description={dayLabel(workout.local_date,"cccc, LLLL d")} action={<span className={offline?"tag demo":"tag"}><i/>{offline?"OFFLINE":pending?"FINISH QUEUED":busy?"SYNCING":model.dirty&&active?"SAVED LOCALLY":active?"DRAFT SYNCED":workout.visibility==="club"?"CLUB-VISIBLE":"PRIVATE"}</span>}/>
     {error&&<p role="alert" className="error">{error}</p>}
-    {conflict&&<section className="card card-pad"><h2>Draft conflict</h2><p>Another device saved version {conflict.version}. Your version is still stored on this device.</p><div className="actions"><button className="button" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});else{track({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});void local("delete",id);}}}>Use server version</button>{conflict.status==="active"&&<button className="button button-primary" onClick={()=>{setConflict(null);setError("");void persist({...model,workout:conflict,dirty:true});}}>Keep my draft</button>}</div></section>}
+    {conflict&&<section className="card card-pad"><h2>Draft conflict</h2><p>Another device saved version {conflict.version}. Your version is still stored on this device.{conflict.status==="completed"&&" The correction keeps the completed workout’s private note."}</p><div className="actions"><button className="button" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});else{track({...model,workout:conflict,draft:conflict.draft,pending:undefined,dirty:false});void local("delete",id);}}}>Use server version</button><button className="button button-primary" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,dirty:true});else{track({...model,workout:conflict,draft:{...model.draft,note:conflict.draft.note},pending:undefined});setTitle(conflict.title);setDate(conflict.local_date);setVisibility(conflict.visibility);setEditing(true);}}}>{conflict.status==="active"?"Keep my draft":"Review local sets as a correction"}</button></div></section>}
     {pending&&!conflict&&<section className="card card-pad"><h2>Finish queued</h2><p>Your workout is saved on this device. Return online to finish automatically or retry manually.</p>{!offline&&<button className="button" onClick={()=>void complete()} disabled={busy}>Retry Finish</button>}</section>}
     {active&&<div className="workout-strip"><div><Icon name="clock"/><span><small>ELAPSED TIME</small><strong>{formatTime(elapsed)}</strong></span></div><div><Icon name="check"/><span><small>SETS COMPLETE</small><strong>{finished} / {details.rows.length}</strong></span></div>
      <div><Icon name="clock"/><span><small>REST TIMER</small><strong>{formatTime(remaining)}</strong></span></div></div>}

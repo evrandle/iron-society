@@ -4,6 +4,7 @@ import { goalProgress, toGrams, weekBounds } from "../domain";
 import { benchmarkProtocols, date, metrics, sharing, standards, units, uuid } from "../training";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
+import type { Workout } from "../view";
 
 const visibleObs=`from observations o join memberships m on m.club=o.club and m.athlete=o.athlete
   join athletes a on a.id=o.athlete where o.club=$1 and m.status='active' and (o.athlete=$2 or o.visibility='club')`;
@@ -13,6 +14,21 @@ const personalRecord=`exists(select 1 from observations b where ${previousResult
   and not exists(select 1 from observations b where ${previousResult}
   and case when o.metric in ('mile','5k','10k','400m','2k-row') then b.value<=o.value else b.value>=o.value end)`;
 const feedCursor=z.object({at:z.iso.datetime(),id:uuid});
+export async function workoutHistory(c:ClubContext,cursor:string|null){
+  let marker:z.infer<typeof feedCursor>|null=null;
+  if(cursor!==null){
+    try{marker=feedCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString()));}
+    catch{throw new Problem(400,"Invalid workout history cursor.");}
+  }
+  const {rows}=await db.query<Workout&{at:string}>(`select id,title,local_date::text,visibility,volume_g,distance_mm,
+    to_char(performed_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') at
+    from workouts where club=$1 and athlete=$2 and status='completed'
+    and ($3::timestamptz is null or (performed_at,id)<($3,$4::uuid))
+    order by performed_at desc,id desc limit 33`,[c.id,c.athlete,marker?.at??null,marker?.id??null]);
+  const last=rows[31];
+  return {items:rows.slice(0,32).map(({at:_,...workout})=>{void _;return workout;}),
+    next:rows.length>32?Buffer.from(JSON.stringify({at:last.at,id:last.id})).toString("base64url"):null};
+}
 export async function feed(c:ClubContext,cursor:string|null) {
   let marker:null|z.infer<typeof feedCursor>=null;
   if(cursor) {
@@ -97,7 +113,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
         and not exists(select 1 from workouts w where w.occurrence=o.id and w.status='completed')))
       order by o.due,o.id limit 300`,[c.id,c.athlete,start,end]),
     db.query("select id,title from workouts where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]),
-    db.query("select id,title,local_date::text,visibility,volume_g,distance_mm from workouts where club=$1 and athlete=$2 and status='completed' order by performed_at desc,id limit 32",[c.id,c.athlete]),
+    workoutHistory(c,null),
     db.query(`select p.id plan,coalesce(v.session_title,p.title) title,p.author,v.id,v.version,v.starts_on::text,v.weeks,v.weekdays,v.lighter_weeks,v.exercises,v.input_units,
       exists(select 1 from enrollments e where e.athlete=$2 and e.plan_version=v.id) joined,
       (select count(*)::int from plan_votes pv join memberships pm on pm.club=pv.club and pm.athlete=pv.athlete and pm.status='active' where pv.plan_version=v.id and pv.support) votes_for,
@@ -153,7 +169,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
   for(const {draft} of lastSets.rows) for(const set of draft.rows) {
     if(set.done && set.kind==="strength" && set.type!=="warmup" && !latest[set.exercise]) latest[set.exercise]={load:set.load,reps:set.reps,units:draft.units};
   }
-  return {members:members.rows,occurrences:occurrences.rows,running:running.rows[0]??null,history:own.rows,
+  return {members:members.rows,occurrences:occurrences.rows,running:running.rows[0]??null,history:own.items,historyNext:own.next,
     plans:plans.rows,templates:templates.rows,observations:obs.rows,records:records.rows.filter((item,index,rows)=>rows.findIndex(candidate=>candidate.athlete===item.athlete&&candidate.metric===item.metric&&candidate.protocol===item.protocol)===index),
     goals:goals.rows.map(g=>({...g,progress:g.current===null?0:goalProgress(Number(g.baseline),Number(g.current),Number(g.target))})),
     totals:weekly.rows.reduce((sum,row)=>({workouts:sum.workouts+row.workouts,volume:sum.volume+Number(row.volume),distance:sum.distance+Number(row.distance),

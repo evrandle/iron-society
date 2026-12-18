@@ -93,7 +93,8 @@ svg{flex-shrink:0;vertical-align:middle}
 .post-top span{color:var(--muted);font-size:.72rem;text-align:right}
 .post p{font-size:.9rem;margin:4px 0;overflow-wrap:anywhere}
 .post-controls{display:flex;align-items:start;gap:10px;margin-top:5px}
-.post-controls details{max-width:100%}
+.comment-toggle{display:flex;align-items:center;gap:4px;min-height:44px;padding:0 6px;border:0;background:none;color:var(--forest);font-size:.86rem}
+.comment-thread{max-width:32rem}
 .reaction{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);background:#faf6eb;border-radius:20px;min-height:44px;min-width:49px;padding:0 10px;font-size:.8rem}
 .reacted{border-color:#628c70;background:#e4ede5}
 summary{cursor:pointer;min-height:44px;align-content:center;font-size:.86rem;color:var(--forest)}

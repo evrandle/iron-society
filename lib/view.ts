@@ -8,11 +8,12 @@ export type Plan={id:string;plan:string;title:string;author:string;version:numbe
 export type Template={id:string;athlete:string;name:string;visibility:Profile["sharing"];version:number;favorite:boolean;exercises:Exercise[];input_units:Draft["units"]};
 export type Meetup={id:string;title:string;due:string;host:string;attending:number;my_rsvp:boolean|null};
 export type Workout={id:string;title:string;local_date:string;visibility:Profile["sharing"];volume_g:string;distance_mm:string};
+export type WorkoutHistory={items:Workout[];next:string|null};
 export type FullWorkout=Workout&{club:string;athlete:string;version:number;status:"active"|"completed";draft:Draft;started_at:string;finished_at:string|null;occurrence:string|null;milestones?:string[]};
 export type Observation={id:string;athlete:string;name:string;metric:string;protocol:string;value:string;visibility:Profile["sharing"];performed_at:string;workout:string|null};
 export type Goal={id:string;athlete:string;title:string;metric:string;progress:number;protocol:string;baseline:string;target:string;current:string|null;baseline_on:string;deadline:string|null;horizon:string;visibility:Profile["sharing"];archived:boolean;version:number};
 export type FeedItem=Workout&{name:string;initials:string;athlete:string;performed_at:string;reactions:number;reacted:boolean;prs:string[];comments:{id:string;name:string;body:string;athlete:string}[]};
 export type Feed={items:FeedItem[];next:string|null};
 export type WeeklyTotals={workouts:number;volume:number;distance:number;linked:number;planned:number;prs:number};
-export type Dashboard={today:string;members:Member[];running:{id:string;title:string}|null;occurrences:Occurrence[];meetups:Meetup[];plans:Plan[];templates:Template[];history:Workout[];observations:Observation[];records:Observation[];goals:Goal[];totals:WeeklyTotals;weekly:(Omit<WeeklyTotals,"volume"|"distance">&{name:string;volume:string;distance:string})[];activity:Feed;invites:{id:string;recipient:string|null;expires_at:string;revoked_at:string|null;accepted_by:string|null}[];latest:Record<string,{load:number;reps:number;units:string}>};
+export type Dashboard={today:string;members:Member[];running:{id:string;title:string}|null;occurrences:Occurrence[];meetups:Meetup[];plans:Plan[];templates:Template[];history:Workout[];historyNext:string|null;observations:Observation[];records:Observation[];goals:Goal[];totals:WeeklyTotals;weekly:(Omit<WeeklyTotals,"volume"|"distance">&{name:string;volume:string;distance:string})[];activity:Feed;invites:{id:string;recipient:string|null;expires_at:string;revoked_at:string|null;accepted_by:string|null}[];latest:Record<string,{load:number;reps:number;units:string}>};
 export type Action=<T=unknown>(name:string,body:object)=>Promise<T>;

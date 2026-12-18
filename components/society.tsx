@@ -72,11 +72,17 @@ export default function Society(){
   },[refresh,scope]);
   async function retry(){setRetrying(true);try{await refresh();}catch(e){setError(e as Error);}finally{setRetrying(false);}}
   const action:Action=async(name,body)=>{const result=await api(name,scope,body);void refresh().catch(setError);return result as never;};
-  async function signOut(){
+  async function clearSession(){
     await api("logout",undefined,{});await local("clear");latestRequest.current++;
     setCached(null);setData(null);setClubId("");setError(null);await reloadBoot();navigate("/home");
   }
-  async function deleteAccount(){await api("delete-account",undefined,{confirmation:"DELETE"});await signOut();}
+  async function signOut(){
+    const drafts=await local<LocalWorkout[]>("all").catch(()=>undefined);
+    if(drafts?.some(item=>item.dirty||item.pending)&&
+        !confirm("Some workout changes have not synced. Cancel and reopen the workout to sync them, or continue to sign out and discard the local changes."))return;
+    await clearSession();
+  }
+  async function deleteAccount(){await api("delete-account",undefined,{confirmation:"DELETE"});await clearSession();}
   async function start(title:string,occurrence?:string,options?:object){
     const active=await action<{id:string}>("start",{operation:crypto.randomUUID(),title,occurrence,units:boot?.actor?.units??"imperial",...options});
     navigate(`/train/session/${active.id}`);
@@ -110,7 +116,7 @@ export default function Society(){
          !sessionRoute&&!offline?<State title="Opening your workout…"/>:<WorkoutEditor key={`${club.id}:${workoutId}`} id={workoutId} club={club} profile={profile} latest={data?.latest??{}} refresh={refresh} today={data?.today??DateTime.now().toISODate()!}/>:
          error&&!staleProgress?<State title={error instanceof APIError&&error.status===403?"Access denied":selected==="progress"?"Could not load Progress":"Could not load the clubhouse"}><p>{error.message}</p><div className="actions">{retryButton}<button className="button" onClick={()=>void reloadBoot().then(()=>{setError(null);navigate("/home");}).catch(setError)}>Refresh memberships</button></div></State>:
          !data?<State title={selected==="progress"?"Loading Progress…":"Opening the clubhouse…"}><p>Loading training data.</p></State>:
-         selected==="train"?<Train data={data} profile={profile} action={action} start={start}/>:
+         selected==="train"?<Train key={club.id} club={club.id} data={data} profile={profile} action={action} start={start}/>:
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
          selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
          selected==="club"?<Clubhouse data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
