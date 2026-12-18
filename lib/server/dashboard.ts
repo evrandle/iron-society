@@ -128,7 +128,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       case when o.athlete=$2 then o.workout end workout ${visibleObs} order by o.performed_at desc limit 1200`,[c.id,c.athlete]),
     db.query(`select * from (select o.athlete,a.name,o.metric,o.protocol,o.value,o.performed_at,
       rank() over(partition by o.metric,o.protocol order by ${eligibleRank} desc) rank
-      ${visibleObs} and o.visibility='club') ranked where rank=1 order by metric,protocol,performed_at desc limit 100`,[c.id,c.athlete]),
+      ${visibleObs} and o.visibility='club') ranked where rank=1 order by metric,protocol,performed_at desc,athlete limit 100`,[c.id,c.athlete]),
     db.query(`select g.id,g.athlete,g.title,g.metric,g.protocol,g.baseline,g.target,g.baseline_on::text,g.horizon,g.deadline::text,g.visibility,g.version,g.archived,
        (select o.value from observations o where o.club=g.club and o.athlete=g.athlete and o.metric=g.metric and o.protocol=g.protocol
        and o.performed_at>=g.baseline_on::timestamp at time zone $3 and (g.athlete=$2 or o.visibility='club')
