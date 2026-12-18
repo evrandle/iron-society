@@ -1,6 +1,6 @@
 "use client";
 import { useId,useState,type FormEvent } from "react";
-import { api } from "@/lib/client";
+import { api,APIError } from "@/lib/client";
 import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,planLifts,previousPlanLoad,standards,type Exercise } from "@/lib/training";
 import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
@@ -98,6 +98,7 @@ export function WorkoutDesigner({template,copy,close,today,profile,action,start,
   });
   const [saved,setSaved]=useState<{id:string;version:number}|undefined>(template);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
+  const [activeWorkout,setActiveWorkout]=useState("");
   const heading=useRevealHeading();
   const catalog=useId();
   const title=template?"Edit template":copy?"Duplicate template":close?"New template":"Design a workout";
@@ -109,7 +110,7 @@ export function WorkoutDesigner({template,copy,close,today,profile,action,start,
     event.preventDefault();
     const button=(event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null;
     const d=new FormData(event.currentTarget);
-    setBusy(true);setError("");setMessage("");
+    setBusy(true);setError("");setMessage("");setActiveWorkout("");
     try{
       const name=value(d,"name");
       const design={name,exercises:rows};
@@ -124,7 +125,13 @@ export function WorkoutDesigner({template,copy,close,today,profile,action,start,
         setSaved(await action<{id:string;version:number}>("template",{...saved,...design,visibility:value(d,"visibility")}));
         if(close)close();else setMessage("Template saved.");
       }
-    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+    }catch(e){
+      setError((e as Error).message);
+      if(e instanceof APIError&&e.status===409){
+        const active=(e.details as {activeWorkout?:string}|undefined)?.activeWorkout;
+        if(active)setActiveWorkout(active);
+      }
+    }finally{setBusy(false);}
   }
   return <section className="card card-pad editor-panel"><div className="section-line"><h2 ref={heading} tabIndex={-1}>{title}</h2>{close?<button className="icon-button" aria-label="Close editor" onClick={close}><Icon name="close"/></button>:<Link className="button" href="/train/templates">Browse templates</Link>}</div>
     <form className="form" onSubmit={submit}>
@@ -152,7 +159,7 @@ export function WorkoutDesigner({template,copy,close,today,profile,action,start,
     {!close&&<label>Workout date<input name="date" type="date" min={today} defaultValue={today}/></label>}
     <div className="actions"><button className="button button-primary" type="submit" value="save" disabled={busy}>Save template</button>
       {!close&&<><button className="button" type="submit" value="place" disabled={busy}>Place on calendar</button><button className="button" type="submit" value="start" disabled={busy}>Start now</button></>}
-    </div>{error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status">{message}</p>}
+    </div>{error&&<p role="alert" className="error">{error}{activeWorkout&&<> <Link href={`/train/session/${activeWorkout}`}>Resume workout</Link></>}</p>}{message&&<p role="status">{message}</p>}
     </form>
   </section>;
 }

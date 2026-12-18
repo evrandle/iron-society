@@ -57,6 +57,7 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     if(old) return old;
     const {rows:[running]}=await client.query("select id,club,version from workouts where athlete=$1 and status='active'",[c.athlete]);
     if(running) {
+      if(input.design && !("template" in input.design)) throw new Problem(409,"Finish or resume your active workout first.",{activeWorkout:running.id});
       if(running.club!==c.id) throw new Problem(409,"There is already an active workout in another club.");
       return running;
     }

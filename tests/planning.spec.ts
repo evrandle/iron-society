@@ -40,6 +40,15 @@ test("Home designer saves a template and places flexible workouts with safe cale
   await cardio.getByLabel("Duration (seconds)").fill("600");
   await cardio.getByLabel("Target pace").fill("10:00/mi");
   await cardio.getByLabel("Rest (seconds)").fill("30");
+  const other=await read<{id:string}>(post("start",{title:"Already active",operation:randomUUID(),units:"imperial"}));
+  try{
+    await designer.getByRole("button",{name:"Start now",exact:true}).click();
+    await expect(designer.getByRole("alert")).toContainText("Finish or resume your active workout first.");
+    await expect(designer.getByRole("alert").getByRole("link",{name:"Resume workout"})).toHaveAttribute("href",`/train/session/${other.id}`);
+    await expect(page).toHaveURL(/\/design$/);
+    await expect(designer.getByLabel("Workout name")).toHaveValue(title);
+    await expect(cardio.getByLabel("Duration (seconds)")).toHaveValue("600");
+  }finally{await read(post("discard",{id:other.id}));}
   await designer.getByLabel("Template visibility").selectOption("club");
   await designer.getByRole("button",{name:"Save template"}).click();
   await expect(designer.getByRole("status")).toHaveText("Template saved.");
