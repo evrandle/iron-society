@@ -12,6 +12,7 @@ const newExercise=(kind:Exercise["kind"]):Exercise=>({name:"",kind,sets:kind==="
 export function Train({data,club,profile,action,start}:Props){
   const [tab,setTab]=useState("planned"),[form,setForm]=useState<{template?:Template;plan?:Plan;seed?:Exercise[];kind:"template"|"plan"}|null>(null);
   const [error,setError]=useState("");
+  const [importVersion,setImportVersion]=useState(0);
   const planned=data.occurrences.filter(item=>item.mine&&item.status==="scheduled"&&!item.completed).slice(0,8);
   const select=(next:string)=>{setTab(next);setForm(null);setError("");};
   return <><Header kicker="THE TRAINING FLOOR" title="Train" description="Follow the plan, repeat a favorite, or start with a blank slate." action={<Link href="/calendar" className="button"><Icon name="calendar"/>Calendar</Link>}/>
@@ -38,8 +39,8 @@ export function Train({data,club,profile,action,start}:Props){
       {item.athlete===profile.id&&<button className="button" onClick={()=>setForm({kind:"template",template:item})}>Edit</button>}
       <button className="button" onClick={()=>setForm({kind:"template",seed:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))})}>Duplicate</button><button className="button" onClick={()=>setForm({kind:"plan",seed:item.exercises.map(row=>exerciseUnits(row,item.input_units,profile.units))})}>Use in plan</button></div>
       </details>):<Empty>No saved templates yet.</Empty>}</section>}
-    {tab==="history"&&<History club={club} latest={{items:data.history,next:data.historyNext}}/>}
-    {tab==="history"&&<CsvImport action={action}/>}
+    {tab==="history"&&<History key={`${data.historyNext}:${importVersion}`} club={club} latest={{items:data.history,next:data.historyNext}}/>}
+    {tab==="history"&&<CsvImport action={action} onImported={()=>setImportVersion(n=>n+1)}/>}
     {form&&<PlanEditor key={form.plan?.id??form.template?.id??`${form.kind}:${form.seed?.map(item=>item.name).join(",")}`} {...form} close={()=>setForm(null)} today={data.today} profile={profile} action={action}/>}
     {error&&<p role="alert" className="error">{error}</p>}
   </>;

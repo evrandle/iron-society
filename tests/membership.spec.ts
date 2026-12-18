@@ -99,10 +99,18 @@ for(const width of [360,1440]){
         await expect(button(member,"Create invitation")).toHaveCount(0,{timeout:12000});
         expect((await write(member,"invite",club)).status()).toBe(403);
 
+        const switcher=member.getByRole("combobox",{name:"Switch club",exact:true});
+        if(width===360)await button(member,"More").click();
+        await switcher.selectOption({label:"Foundry Athletics"});
         await member.goto(invitation.path);
-        await expect(button(member,"Open clubhouse")).toBeVisible();
-        await button(member,"Open clubhouse").click();
-        await member.waitForURL("**/home");
+        const clubLink=member.getByRole("link",{name:"Go to the club",exact:true});
+        await expect(clubLink).toHaveAttribute("href",`/home/club/${club}`);
+        await expect(button(member,"Accept invitation")).toHaveCount(0);
+        await clubLink.click();
+        await expect(member).toHaveURL(`/home/club/${club}`);
+        await visitClub(member,width);
+        await member.reload();
+        await expect(heading(member,clubName)).toBeVisible();
         await outsider.goto(invitation.path);
         await expect(outsider.getByText(/unavailable or has already been used/)).toBeVisible();
         await expect(button(outsider,"Accept invitation")).toHaveCount(0);
@@ -127,7 +135,6 @@ for(const width of [360,1440]){
         const workout=await write(member,"start",club,{operation:randomUUID(),title:"Private session",units:"imperial"});
         expect(workout.ok()).toBe(true);
         const {id:workoutId}=await workout.json();
-        const switcher=member.getByRole("combobox",{name:"Switch club",exact:true});
         if(width===360)await button(member,"More").click();
         await switcher.selectOption({label:"Foundry Athletics"});
         await member.goto(`/train/session/${workoutId}`);

@@ -35,14 +35,14 @@ export async function createClub(athlete: string,input:z.infer<typeof clubInput>
   });
 }
 export async function previewInvite(raw:string,actor:{id:string;email:string}|null):Promise<InvitationPreview|null> {
-  const {rows:[invite]}=await db.query<{name:string;recipient:string|null;accepted_by:string|null;expires_at:Date}>(
-    `select c.name,i.recipient,i.accepted_by,i.expires_at from invites i join clubs c on c.id=i.club
+  const {rows:[invite]}=await db.query<{name:string;club:string;recipient:string|null;accepted_by:string|null;expires_at:Date}>(
+    `select c.name,c.id club,i.recipient,i.accepted_by,i.expires_at from invites i join clubs c on c.id=i.club
      where i.digest=$1 and ((i.revoked_at is null and i.accepted_by is null and i.expires_at>$2)
        or (i.accepted_by=$3 and exists(select 1 from memberships m where m.club=i.club and m.athlete=$3 and m.status='active')))`,
     [digest(raw),now(),actor?.id??null]);
   if(!invite)return null;
   const status=invite.accepted_by?"accepted":actor&&invite.recipient&&invite.recipient!==actor.email?"wrong-account":"available";
-  return {name:invite.name,status,expires_at:invite.expires_at.toISOString()};
+  return {name:invite.name,status,expires_at:invite.expires_at.toISOString(),memberClub:status==="accepted"?invite.club:null};
 }
 export async function createInvite(context:ClubContext,recipient?:string) {
   if(context.role==="member") throw new Problem(403,"Only an owner or commissioner can invite members.");

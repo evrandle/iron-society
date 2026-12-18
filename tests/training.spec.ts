@@ -27,8 +27,9 @@ async function invite(caller:APIRequestContext,club:string){
 }
 const accept=(caller:APIRequestContext,token:string)=>caller.post("/api/accept-invite",{data:{token}});
 const clock=new Date().toISOString();
-test("M1.1: invitation preview, single use, expiry, revocation and saved links",async({playwright,baseURL})=>{
-  const [owner,member,outsider]=await Promise.all([1,2,3].map(()=>playwright.request.newContext({baseURL})));
+test("M1.1: invitation preview, single use, expiry, revocation and saved links",async({page,playwright,baseURL})=>{
+  const [owner,outsider]=await Promise.all([1,2].map(()=>playwright.request.newContext({baseURL})));
+  const member=page.request;
   const [a,b]=await Promise.all([auth(owner,alex),auth(member,bea),auth(outsider,eli)]);
   const club=await newClub(owner);
   expect((await outsider.get(`/api/dashboard?club=${club}`)).status()).toBe(403);
@@ -37,6 +38,12 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   expect((await ok<{id:string}>(accept(member,join.token))).id).toBe(club);
   expect((await ok<{id:string}>(accept(member,join.token))).id).toBe(club);
   expect((await accept(outsider,join.token)).status()).toBe(410);
+  expect(await ok(outsider.get(`/api/invite?token=${join.token}`))).toBeNull();
+  await page.goto(join.path);
+  await expect(page.getByText("You're already a member.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Accept invitation",exact:true})).toHaveCount(0);
+  await page.getByRole("link",{name:"Go to the club",exact:true}).click();
+  await expect(page.getByRole("combobox",{name:"Switch club"})).toHaveValue(club);
   const revoked=await invite(owner,club);
   await ok(mutation(owner,"revoke-invite",club,{id:revoked.id}));
   expect((await accept(outsider,revoked.token)).status()).toBe(410);
@@ -47,6 +54,7 @@ test("M1.1: invitation preview, single use, expiry, revocation and saved links",
   expect((await accept(outsider,expired.token)).status()).toBe(410);
   const started=await ok<{id:string}>(mutation(member,"start",club,{title:"Member's saved workout",units:"imperial",operation:randomUUID()}));
   await ok(mutation(owner,"member",club,{athlete:b.actor!.id,operation:"remove"}));
+  expect(await ok(member.get(`/api/invite?token=${join.token}`))).toBeNull();
   expect((await member.get(`/api/workout?club=${club}&id=${started.id}`)).status()).toBe(403);
   expect((await member.get(`/api/workout-club?id=${started.id}`)).status()).toBe(403);
   expect((await state(owner,club)).members.map(m=>m.id)).toEqual([a.actor!.id]);
@@ -168,6 +176,7 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await page.getByRole("button",{name:"Duplicate set"}).click();
   await page.getByRole("button",{name:"Complete set 2",exact:true}).click();
   await expect(page.getByRole("button",{name:"Uncheck set 2",exact:true})).toBeVisible();
+  await expect(page.getByText("Offline logging ready",{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Uncheck set 2",exact:true})).toBeVisible();
@@ -196,12 +205,13 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
 
 test("unsynced Finish survives cancelled sign-out and can correct a conflicting completion",async({page,browser,baseURL})=>{
   const second=await browser.newContext({baseURL});
-  const actor=await auth(second.request,"frankie@iron.example");
-  const club=actor.clubs.find(c=>c.name==="Empty Club")!.id;
+  const actor=await auth(second.request,eli);
+  const club=actor.clubs.find(c=>c.name==="Summit Athletics")!.id;
   const started=await ok<{id:string}>(mutation(second.request,"start",club,{title:"Two-device conflict",units:"imperial",operation:randomUUID(),
     exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
-  await auth(page.request,"frankie@iron.example");
+  await auth(page.request,eli);
   await page.goto(`/train/session/${started.id}`);
+  await expect(page.getByRole("heading",{name:"Two-device conflict"})).toBeVisible();
   await expect(page.getByText("Offline logging ready")).toBeVisible();
   await page.context().setOffline(true);
   await page.getByLabel("Load (lb)").fill("135");
@@ -271,6 +281,17 @@ test("Train loads older private imports without duplicates or crossing athlete s
   await page.getByRole("button",{name:"History",exact:true}).click();
   await expect(page.getByText("Oldest effort",{exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Load older",exact:true}).click();
+  await expect(page.getByText("Oldest effort",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Load older",exact:true})).toHaveCount(0);
+  await page.getByText("Import historical workouts from CSV",{exact:true}).click();
+  await page.getByLabel("Workout CSV").setInputFiles({
+    name:"new-run.csv",mimeType:"text/csv",buffer:Buffer.from(`${header}\n2025-01-03,Newest effort,Run,cardio,mi,,,3,1800,work`),
+  });
+  await page.getByRole("button",{name:"Preview import",exact:true}).click();
+  await page.getByRole("button",{name:"Import valid workouts",exact:true}).click();
+  await expect(page.getByText("Newest effort",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Load older",exact:true}).click();
+  await expect(page.locator(".list-row").filter({has:page.getByRole("link",{name:"View",exact:true})})).toHaveCount(36);
   await page.locator(".list-row").filter({hasText:"Oldest effort"}).getByRole("link",{name:"View",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Oldest effort",exact:true})).toBeVisible();
   await other.dispose();

@@ -55,7 +55,13 @@ export default function Society(){
     return()=>{active=false;};
   },[actorId,workoutId,offline,rememberClub]);
   const sessionRoute=workoutRoute?.id===workoutId?workoutRoute:null;
-  const currentClub=boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
+  const homeClubId=path.match(/^\/home\/club\/([\w-]+)$/)?.[1];
+  const homeClub=boot?.clubs.find(item=>item.id===homeClubId);
+  const linkedClubId=homeClub?.id;
+  useEffect(()=>{
+    if(linkedClubId)rememberClub(linkedClubId);
+  },[linkedClubId,rememberClub]);
+  const currentClub=homeClub??boot?.clubs.find(item=>item.id===clubId)??boot?.clubs[0];
   const activeClub=sessionRoute?.club??currentClub;
   const scope=activeClub?.id;
   const data=snapshot?.scope===scope?snapshot?.data??null:null;
@@ -170,9 +176,9 @@ function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bo
     {!result?<p role="status">Checking the invitation…</p>:result.error?<p role="alert" className="error">{result.error}</p>:
       !event?<p>This invitation is unavailable or has already been used. Ask a club owner or commissioner for a new link.</p>:
       event.status==="wrong-account"?<p>This invitation was sent to a different email address. Switch accounts to continue.</p>:
-      event.status==="accepted"?<p>You&apos;ve already joined this club.</p>:<p>You&apos;ve been invited to join this private athletic club.</p>}
+      event.status==="accepted"?<p>You&apos;re already a member.</p>:<p>You&apos;ve been invited to join this private athletic club.</p>}
     {event?.status==="wrong-account"?<Form label="Switch account" submit={switchAccount}/>:
-      event&&boot.actor?<Form key={event.status} label={event.status==="accepted"?"Open clubhouse":"Accept invitation"} submit={accept}/>:
-      event&&<SignIn boot={boot} signedIn={signedIn}/>}
+      event?.memberClub?<Link className="button button-primary" href={`/home/club/${event.memberClub}`}>Go to the club</Link>:
+      event?.status==="available"&&(boot.actor?<Form label="Accept invitation" submit={accept}/>:<SignIn boot={boot} signedIn={signedIn}/>)}
     {result&&!event&&<Link href="/home" className="button">Back to Iron Society</Link>}</>;
 }

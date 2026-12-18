@@ -4,7 +4,7 @@ import { autoMapping,csvTemplate,importFields,parseCSV,type CsvInput,type CsvRes
 import type { Action } from "@/lib/view";
 import { Form } from "./common";
 
-export default function CsvImport({action}:{action:Action}){
+export default function CsvImport({action,onImported}:{action:Action;onImported:()=>void}){
   const [input,setInput]=useState<CsvInput|null>(null),[headers,setHeaders]=useState<string[]>([]);
   const [result,setResult]=useState<CsvResult|null>(null),[error,setError]=useState("");
   async function preview(data:CsvInput){setResult(await action<CsvResult>("csv-preview",data));}
@@ -25,7 +25,7 @@ export default function CsvImport({action}:{action:Action}){
     </div></fieldset></Form>}
     {result&&<><h3>Import preview</h3><ul>{result.workouts.map((workout,i)=><li key={i}>{workout.date} · {workout.title} · {workout.sets} sets / segments{workout.duplicate?" · duplicate":""}</li>)}
       {result.errors.map(err=><li key={err.line}>Row {err.line}: {err.error}</li>)}</ul>{result.imported!==undefined?<p role="status">Imported {result.imported} private workouts.</p>:
-      input&&result.workouts.some(row=>!row.duplicate)&&<Form label="Import valid workouts" submit={async()=>{setResult(await action<CsvResult>("csv-import",input));}}/>}</>}
+      input&&result.workouts.some(row=>!row.duplicate)&&<Form label="Import valid workouts" submit={async()=>{const result=await action<CsvResult>("csv-import",input);setResult(result);if(result.imported)onImported();}}/>}</>}
     {error&&<p className="error" role="alert">{error}</p>}
   </details>;
 }
