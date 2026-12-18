@@ -2,7 +2,7 @@ import { expect,test,type APIRequestContext,type APIResponse } from "@playwright
 import pg from "pg";
 import { createHash,randomUUID } from "node:crypto";
 import type { Bootstrap,Dashboard,FullWorkout,WorkoutHistory } from "../lib/view";
-import type { Draft } from "../lib/training";
+import { planEntryId,type Draft } from "../lib/training";
 import { autoMapping,csvTemplate,parseCSV } from "../lib/csv";
 
 const alex="alex@iron.example",bea="bea@iron.example",eli="eli@iron.example";
@@ -96,6 +96,10 @@ test("M1.2, M1.3, M1.5 and M1.6: scoped prescriptions, history, corrections and 
   const repeatedV3=await ok<{id:string}>(mutation(owner,"publish",club,{...input,title:"Top set and back-offs",plan:repeatedPlan,expectedVersion:2,exercises:[{...backoff,reps:9},top]}));
   const [reordered]=await ok<Schedule>(mutation(owner,"join-plan",club,{id:repeatedV3.id,replaceFuture:true}));
   expect(reordered.prescription.exercises.map(row=>row.load)).toEqual([175,230]);
+  const renamed=await ok<{id:string}>(mutation(owner,"publish",club,{...input,title:"Top set and back-offs",plan:repeatedPlan,expectedVersion:3,
+    exercises:[{...backoff,reps:9},{...top,name:"Deadlift",fraction:undefined,load:100}]}));
+  const [renamedSession]=await ok<Schedule>(mutation(owner,"join-plan",club,{id:renamed.id,replaceFuture:true}));
+  expect(renamedSession.prescription.exercises.map(row=>row.load)).toEqual([175,100]);
   expect(o.occurrences.find(x=>x.id===original.id)?.original_due).toBe(today);
   expect(o.occurrences.find(x=>x.id===original.id)?.due).toBe(enrolled[0][1].due);
   expect(m.occurrences.find(x=>x.id===memberToday.id)?.due).toBe(today);
@@ -158,7 +162,9 @@ test("a carried-over metric load stays loggable after switching to pounds",async
     const plan=(await state(owner,club)).plans.find(x=>x.id===v1.id)!.plan;
     await updateUnits("imperial");
     const v2=await ok<{id:string}>(mutation(owner,"publish",club,{...input,plan,expectedVersion:1}));
-    const [occurrence]=await ok<{id:string}[]>(mutation(owner,"join-plan",club,{id:v2.id,replaceFuture:true}));
+    const v3=await ok<{id:string}>(mutation(owner,"publish",club,{...input,plan,expectedVersion:2,
+      exercises:[{...input.exercises[0],entryId:planEntryId(v2.id,0)}]}));
+    const [occurrence]=await ok<{id:string}[]>(mutation(owner,"join-plan",club,{id:v3.id,replaceFuture:true}));
     const started=await ok<{id:string}>(mutation(owner,"start",club,{occurrence:occurrence.id,title:input.title,units:"imperial",operation:randomUUID()}));
     const fresh=await workout(owner,club,started.id);
     expect(fresh.draft.rows.map(row=>row.load)).toEqual([2000]);

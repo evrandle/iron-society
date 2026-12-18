@@ -76,10 +76,11 @@ export const planEntryId=(version:string,index:number)=>`${version}:${index}`;
 export function previousPlanLoad(lift:ReturnType<typeof planLifts>[number],lifts:ReturnType<typeof planLifts>,prior?:{id:string;exercises:Exercise[];load_overrides_g:Record<string,number>}){
   if(!prior)return;
   const old=planLifts(prior.exercises);
-  const names=old.filter(row=>slug(row.name)===slug(lift.name));
-  const match=lift.entryId?old.find(row=>(row.entryId??planEntryId(prior.id,row.index))===lift.entryId):
-    names.length===1&&lifts.filter(row=>slug(row.name)===slug(lift.name)).length===1?names[0]:undefined;
-  return match&&prior.load_overrides_g[match.key];
+  const sameMovement=(row:typeof lift)=>slug(row.name)===slug(lift.name);
+  const identified=lift.entryId?old.find(row=>(row.entryId??planEntryId(prior.id,row.index))===lift.entryId):undefined;
+  if(identified)return sameMovement(identified)?prior.load_overrides_g[identified.key]:undefined;
+  const matches=old.filter(sameMovement);
+  if(matches.length===1&&lifts.filter(sameMovement).length===1)return prior.load_overrides_g[matches[0].key];
 }
 const liftAliases:Record<string,string>={"strict-overhead-press":"overhead-press","strict-pull-ups":"strict-pull-up","consecutive-push-ups":"push-up"};
 export const liftMetric=(name:string)=>{const key=slug(name);return Object.hasOwn(liftAliases,key)?liftAliases[key]:key;};
