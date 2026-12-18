@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import pg from "pg";
 import { autoMapping } from "../lib/csv";
 import type { ConnectionsView } from "../lib/server/connections";
-import type { Dashboard,WorkoutHistory } from "../lib/view";
+import type { Dashboard,FullWorkout,WorkoutHistory } from "../lib/view";
 
 const database=process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society";
 async function read<T>(pending:Promise<APIResponse>){
@@ -32,8 +32,8 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
       let data="";req.on("data",chunk=>{data+=chunk;});
       req.on("end",()=>{
         const form=new URLSearchParams(data);
-        if(form.get("grant_type")==="authorization_code"&&form.get("code")==="test-code"){
-          reply({access_token:"expired-access",refresh_token:"initial-refresh",expires_at:1,athlete:{id:29}});return;
+        if(form.get("grant_type")==="authorization_code"&&["test-code","second-owner"].includes(form.get("code")??"")){
+          reply({access_token:"expired-access",refresh_token:"initial-refresh",expires_at:1,athlete:{id:form.get("code")==="second-owner"?39:29}});return;
         }
         if(form.get("grant_type")==="refresh_token"&&form.get("refresh_token")==="initial-refresh"){
           refreshes++;reply({access_token:"current-access",refresh_token:"rotated-refresh",expires_at:2_000_000_000});return;
@@ -128,6 +128,23 @@ test("M5.1: replay, refresh, overlapping CSV merge, exact distance, and revocati
     expect(await read(post("connection-action",{provider:"strava",operation:"retry"}))).toEqual({status:"inactive"});
     expect({refreshes,details,pages}).toEqual({refreshes:1,details:1,pages:1});
     expect((await history()).items).toEqual(merged);
+    const connect=async(code:string)=>{
+      const {url}=await read<{url:string}>(post("strava-connect",{}));
+      const state=new URL(url).searchParams.get("state");
+      expect((await request.get(`/api/strava-callback?state=${state}&code=${code}&scope=read,activity:read`,{maxRedirects:0})).status()).toBe(303);
+    };
+    revoked=false;
+    await connect("test-code");
+    await read(post("connection-action",{provider:"strava",operation:"retry"}));
+    const old=(await history()).items.find(w=>w.title==="Provider run")!;
+    const original=await read<FullWorkout>(get(`workout?id=${old.id}`));
+    await read(post("edit",{id:old.id,version:original.version,operation:randomUUID(),title:"Corrected first account run",visibility:"private",
+      draft:{...original.draft,note:"My private correction"}}));
+    await read(post("connection-action",{provider:"strava",operation:"disconnect"}));
+    await connect("second-owner");
+    await read(post("connection-action",{provider:"strava",operation:"retry"}));
+    expect(await read<FullWorkout>(get(`workout?id=${old.id}`))).toMatchObject({title:"Corrected first account run",note:"My private correction"});
+    expect((await history()).items.map(w=>w.title)).toEqual(expect.arrayContaining(["Corrected first account run","Provider run"]));
   }finally{
     await Promise.all(contexts.map(c=>c.dispose()));
     server.kill();provider.close();await db.end();

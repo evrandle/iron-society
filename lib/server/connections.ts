@@ -52,9 +52,6 @@ export async function completeStrava(athlete:string,request:z.infer<typeof strav
     await client.query("select id from athletes where id=$1 for update",[athlete]);
     const {rows:[membership]}=await client.query("select 1 from memberships where club=$1 and athlete=$2 and status='active' for share",[state.club,athlete]);
     if(!membership)throw new Problem(403,"Club membership is no longer active.");
-    const {rows:[previous]}=await client.query<{id:string;external_owner:string|null}>(`select id,external_owner from training_connections
-      where club=$1 and athlete=$2 and provider='strava' for update`,[state.club,athlete]);
-    if(previous?.external_owner&&previous.external_owner!==owner)await purge(client,previous.id);
     const inserted=await client.query(`insert into training_connections(club,athlete,provider,external_owner,scopes,credentials,expires_at,status,next_sync)
       values($1,$2,'strava',$3,$4,$5,$6,'active',$7)
       on conflict(club,athlete,provider) do update set external_owner=excluded.external_owner,scopes=excluded.scopes,credentials=excluded.credentials,
@@ -111,8 +108,9 @@ async function acceptStrava(client:PoolClient,c:Connection,value:unknown){
   const parsed=stravaActivity.safeParse(value);
   if(!parsed.success)return;
   const a=parsed.data,sport=sports[a.sport_type];
-  if(sport)await storeActivity(client,c,{external:String(a.id),name:a.name.slice(0,100),sport,start:new Date(a.start_date),seconds:a.moving_time,meters:a.distance});
-  else await removedActivity(client,c,String(a.id));
+  const external=`${c.external_owner}:${a.id}`;
+  if(sport)await storeActivity(client,c,{external,name:a.name.slice(0,100),sport,start:new Date(a.start_date),seconds:a.moving_time,meters:a.distance});
+  else await removedActivity(client,c,external);
 }
 async function accessToken(client:PoolClient,c:Connection,force=false){
   if(!c.credentials||!c.expires_at)throw new Problem(409,"Connect Strava before syncing.");
@@ -164,7 +162,7 @@ export async function syncStrava(club:string,athlete:string,force=false){
           else await get("/api/v3/athlete");
         }catch(error){
           if(!(error instanceof ProviderError)||![403,404].includes(error.status)||e.object_type!=="activity")throw error;
-          await removedActivity(client,c,e.object_id);
+          await removedActivity(client,c,`${c.external_owner}:${e.object_id}`);
         }
         await client.query("update connection_events set processed_at=$2 where event_key=$1",[e.event_key,now()]);
       }
