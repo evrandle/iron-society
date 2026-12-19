@@ -35,6 +35,17 @@ describe("workout notes",()=>{
     expect(rows.slice(3)).toHaveLength(3);
     expect(rows[5]).toMatchObject({exercise:"rows",load:135,reps:10,done:true});
   });
+  it("matches equivalent Unicode names without conflating distinct or empty movement keys",()=>{
+    const row=(name:string)=>blankRow({name,kind:"strength",sets:1,reps:5,rest:60});
+    const original=["推举","深蹲 ２","--"].map(row);
+    const prescribed=original.map(({exercise:name,kind})=>({name,kind}));
+    const {exercises}=mapWorkoutText(fakeWorkoutText("深蹲 2 135x5; 卧推 100x4; !! 10x3","log"),"log","imperial",prescribed);
+    expect(exercises.map(entry=>entry.name)).toEqual(["深蹲 ２","卧推","!!"]);
+    const logged=applyTextResults(original,exercises,"imperial","imperial");
+    expect(logged.map(({exercise,done})=>[exercise,done])).toEqual([
+      ["推举",false],["深蹲 ２",true],["--",false],["卧推",true],["!!",true]
+    ]);
+  });
   it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
     vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
     const input={mode:"plan" as const,text:"bench 5x5 @185"};

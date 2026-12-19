@@ -11,8 +11,8 @@ export const textCatalog:Movement[]=[
 ];
 const aliases:Record<string,string>={bench:"Bench press",squat:"Back squat",ohp:"Strict overhead press","overhead-press":"Strict overhead press","pull-ups":"Strict pull-ups","push-ups":"Consecutive push-ups",running:"Run"};
 export function movementKey(name:string){
-  const key=slug(name.replace(/×/g,"x"));
-  return slug(Object.hasOwn(aliases,key)?aliases[key]:key);
+  const key=name.normalize("NFKC").toLowerCase().replace(/×/g,"x").replace(/[^\p{L}\p{N}]+/gu,"-").replace(/^-|-$/g,"");
+  return Object.hasOwn(aliases,key)?slug(aliases[key]):key;
 }
 export const extractedText=z.strictObject({
   entries:z.array(z.strictObject({
@@ -29,7 +29,8 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
   const exercises:Exercise[]=[];
   for(const item of data.entries.slice(0,160)){
     let name=item.name.trim();
-    const match=[...prescribed,...textCatalog].find(movement=>movement.kind===item.kind&&movementKey(movement.name)===movementKey(name));
+    const key=movementKey(name);
+    const match=key&&[...prescribed,...textCatalog].find(movement=>movement.kind===item.kind&&movementKey(movement.name)===key);
     if(match)name=match.name;
     const count=item.sets??(mode==="log"&&item.reps.length>1?item.reps.length:1);
     const badCount=!Number.isInteger(count)||count<1||count>20;
@@ -65,8 +66,9 @@ export function applyTextResults(rows:SetRow[],entries:Exercise[],from:Draft["un
   const matched=new Set<number>();
   for(const item of entries){
     const entry=exerciseUnits(item,from,to);
+    const key=movementKey(entry.name);
     for(let i=0;i<entry.sets;i++){
-      const index=rows.findIndex((row,j)=>!row.done&&!matched.has(j)&&row.kind===entry.kind&&movementKey(row.exercise)===movementKey(entry.name));
+      const index=key?rows.findIndex((row,j)=>!row.done&&!matched.has(j)&&row.kind===entry.kind&&movementKey(row.exercise)===key):-1;
       const values=entry.kind==="strength"?{load:entry.load??null,reps:entry.reps}:{distance:entry.distance??null,seconds:entry.seconds??null};
       const row={...(index===-1?blankRow(entry):rows[index]),...values,done:true};
       if(completedSetError(row)||(row.load??0)>2000||(row.distance??0)>1000)throw new Error(`Check the converted values for ${entry.name} in this workout's units.`);
