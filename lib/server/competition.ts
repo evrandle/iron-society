@@ -50,9 +50,9 @@ async function commitments(reader:Reader,c:ClubContext,start:string,end:string,t
       and w.performed_at <= $5 and w.performed_at >= (date_trunc('week',o.original_due)::timestamp at time zone $4)
       and w.performed_at < ((date_trunc('week',o.original_due)+interval '7 days')::timestamp at time zone $4)
     where o.club=$1 and o.original_due >= $2 and o.original_due < $3
-      and (case when g.partner_session and g.host<>o.athlete then w.id is not null else
-        o.committed_at <= (date_trunc('week',o.original_due)::timestamp at time zone $4)
-        and (o.superseded_at is null or o.superseded_at > (date_trunc('week',o.original_due)::timestamp at time zone $4)) end)
+      and o.committed_at <= (date_trunc('week',o.original_due)::timestamp at time zone $4)
+      and (o.superseded_at is null or o.superseded_at > (date_trunc('week',o.original_due)::timestamp at time zone $4))
+      and (not coalesce(g.partner_session and g.host<>o.athlete,false) or w.id is not null)
     order by o.original_due,o.id`,[c.id,start,end,c.timezone,through.toJSDate(),season??null,c.athlete])).rows;
 }
 async function entries(reader:Reader,c:ClubContext,season:string){

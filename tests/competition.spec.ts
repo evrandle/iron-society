@@ -88,6 +88,11 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     const accepted=await tag("Shared workout completed");
     await finish(today,accepted.id);
     expect((await view()).board[0].attendance).toEqual({completed:2,eligible:2,percent:100});
+    await read(post(owner,"place-workout",{due:today,source:{name:"Late partner workout",exercises},partners:[athlete]}));
+    const late=(await read<Dashboard>(member.get(`/api/dashboard?club=${club}`))).occurrences.find(o=>o.mine&&o.title==="Late partner workout")!;
+    await db.query("update occurrences set committed_at=$2 where id=$1",[late.id,monday.plus({minutes:1}).toJSDate()]);
+    await finish(today,late.id);
+    expect((await view()).board[0].attendance).toEqual({completed:2,eligible:2,percent:100});
 
     // Move the enrolled fixture to a past season without waiting twelve real weeks.
     await db.query("update seasons set starts_on=$2,ends_on=$3,rules=jsonb_set(rules,'{events,0,due}',to_jsonb($4::text)) where id=$1",[id,first,end,first]);
