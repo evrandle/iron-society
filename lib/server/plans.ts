@@ -2,7 +2,7 @@ import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
-import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, prepare, previousPlanLoad, sharing, slug, uuid, type Draft,type Exercise } from "../training";
+import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, placementDesign, planLifts, prepare, previousPlanLoad, sharing, slug, uuid, type Draft,type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -66,10 +66,6 @@ export async function resolveDesign(client:PoolClient,c:ClubContext,input:z.infe
   return {source,name:source.name,exercises:await scaleExercises(client,c,source.exercises,source.units,mode,{})};
 }
 type PartnerSource={name:string;exercises:Exercise[];units:string};
-function placementDesign(row:Exercise):Exercise{
-  if(row.kind==="cardio"&&row.source?.startsWith("Measured mile · "))return {...row,seconds:undefined,source:undefined};
-  return row;
-}
 export async function insertPlacement(client:PoolClient,c:ClubContext,due:string,source:PartnerSource,rows:Exercise[],mode:string,partners:string[]){
   const {rows:[placed]}=await client.query<{id:string}>(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,flexible)
     values($1,$2,$3,$4,$4,$5,$6,true) returning id`,[c.id,c.athlete,source.name,due,JSON.stringify({units:mode,exercises:rows}),now()]);
@@ -173,7 +169,7 @@ async function scaleExercises(client:PoolClient,c:Pick<ClubContext,"id"|"athlete
         and metric='mile' and protocol='measured-outdoor-v1' and performed_at<=$3 order by performed_at desc limit 1`,[c.id,c.athlete,now()]);
       const age=reference?Math.floor((+now()-+reference.performed_at)/86400000):Infinity;
       if(age>90)return {...item,source:"No recent mile result • enter a manual time"};
-      return {...item,seconds:Math.round(intervalSeconds(Number(reference.value),1609.344,toMillimeters(item.distance,mode)/1000,item.paceFraction)),
+      return {...item,manualSeconds:item.seconds,seconds:Math.round(intervalSeconds(Number(reference.value),1609.344,toMillimeters(item.distance,mode)/1000,item.paceFraction)),
         source:`Measured mile · ${age} days old`};
     }
     if(item.kind!=="strength"||!item.fraction)return item;

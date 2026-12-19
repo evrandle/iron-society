@@ -18,7 +18,7 @@ export const exercises = z.array(z.object({
   distance: z.number().min(0).max(1000).optional(), seconds: z.number().min(0).max(86400).optional(),
   paceFraction: z.number().min(.05).max(2).optional(),
   pace: z.string().max(32).optional(), zone: z.number().int().min(1).max(5).optional(),
-  source: z.string().max(200).optional()
+  source: z.string().max(200).optional(), manualSeconds: z.number().min(0).max(86400).optional()
 })).min(1).max(24).refine(rows=>{
   const ids=rows.flatMap(row=>row.entryId?[row.entryId]:[]);
   return new Set(ids).size===ids.length;
@@ -56,6 +56,11 @@ export function exerciseUnits(item:Exercise,from:string,to:string):Exercise {
   if(from===to)return item;
   return {...item,load:item.load===undefined?undefined:Number(fromGrams(toGrams(item.load,from),to).toFixed(3)),
     distance:item.distance===undefined?undefined:Number(fromMillimeters(toMillimeters(item.distance,from),to).toFixed(6))};
+}
+export function placementDesign(row:Exercise):Exercise{
+  const {manualSeconds,...exercise}=row;
+  if(row.kind==="cardio"&&row.source?.startsWith("Measured mile · "))return {...exercise,seconds:manualSeconds,source:undefined};
+  return exercise;
 }
 export function formatTrainingLoad(load:number,mode:Draft["units"]) {
   return mode==="metric"?`${Number(load.toFixed(1))} kg`:`${load} lb`;

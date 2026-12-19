@@ -103,13 +103,16 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
     await ok(send("discard",{id:immediate.id}));
     await ok(send("test",{metric:"mile",value:480,units:"imperial",date:today,visibility:"private"}));
     const run={name:"Run",kind:"cardio",sets:1,reps:1,distance:1,paceFraction:1,rest:0};
-    const pace=await ok<{id:string}>(send("place-workout",{due:today,source:{name:"Scaled run",exercises:[run]},partners:[athlete.id]}));
-    const hostRun=(await state(owner,club)).occurrences.find(item=>item.id===pace.id)!;
-    const scaled=hostRun.prescription!.exercises[0];
-    expect(scaled.seconds).toBe(480);
-    await ok(send("placement-partners",{id:pace.id,version:hostRun.version,partners:[athlete.id],design:{name:"Renamed run",exercises:[scaled]}}));
-    const guestRun=(await state(guest,club)).occurrences.find(item=>item.mine&&item.title==="Renamed run")!;
-    expect(guestRun.prescription?.exercises[0].seconds).toBeUndefined();
+    for(const seconds of [undefined,600]){
+      const name=`Scaled run ${seconds??"without fallback"}`;
+      const pace=await ok<{id:string}>(send("place-workout",{due:today,source:{name,exercises:[{...run,seconds}]},partners:[athlete.id]}));
+      const hostRun=(await state(owner,club)).occurrences.find(item=>item.id===pace.id)!;
+      const scaled=hostRun.prescription!.exercises[0];
+      expect(scaled.seconds).toBe(480);
+      await ok(send("placement-partners",{id:pace.id,version:hostRun.version,partners:[athlete.id],design:{name:`Renamed ${name}`,exercises:[scaled]}}));
+      const guestRun=(await state(guest,club)).occurrences.find(item=>item.mine&&item.title===`Renamed ${name}`)!;
+      expect(guestRun.prescription?.exercises[0].seconds).toBe(seconds);
+    }
   }finally{await guest.dispose();}
 });
 async function invite(caller:APIRequestContext,club:string){
