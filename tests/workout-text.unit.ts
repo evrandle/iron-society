@@ -57,6 +57,12 @@ describe("workout notes",()=>{
       expect(rows).toHaveLength(maxWorkoutSets);
     }
   });
+  it("retains overlapping and repeated flagged fragments in their original order",()=>{
+    const notes="bench 185x5\nbench\nrows maybe\nbench";
+    const result=mapWorkoutText(fakeWorkoutText(notes,"log"),"log","imperial",[],notes);
+    expect(result.exercises).toMatchObject([{name:"Bench press",load:185,reps:5}]);
+    expect(result.unapplied).toEqual(["bench","rows maybe","bench"]);
+  });
   it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
     vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
     const input={mode:"plan" as const,text:"bench 5x5 @185; ambiguous lift"};

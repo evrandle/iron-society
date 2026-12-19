@@ -26,7 +26,7 @@ export const extractedText=z.strictObject({
 export type ExtractedText=z.infer<typeof extractedText>;
 export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["units"],prescribed:Movement[]=[],text?:string):TextResult{
   const issues=data.issues.map(source=>({source,message:"Could not read"}));
-  const exercises:{entry:Exercise;source:string}[]=[];
+  const exercises:{entry:Exercise;item:ExtractedText["entries"][number]}[]=[];
   for(const item of data.entries.slice(0,160)){
     let name=item.name.trim();
     const key=movementKey(name);
@@ -54,7 +54,7 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
       issues.push({source:item.source,message:"Values outside the supported range"});continue;
     }
     const entries=mode==="log"&&reps.length>1?reps.map(reps=>({...base,reps,sets:1})):[base];
-    exercises.push(...entries.map(entry=>({entry,source:item.source.trim()})));
+    exercises.push(...entries.map(entry=>({entry,item})));
   }
   const cap=mode==="plan"?24:maxWorkoutSets;
   let remaining=maxWorkoutSets;
@@ -69,10 +69,9 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
     (preview.length>0&&preview.at(-1)!.sets!==exercises[preview.length-1].entry.sets);
   const visibleIssues=issues.slice(0,limited?29:30).map(({source,message})=>source.trim()?`${message}: ${source.slice(0,160)}`:message);
   if(limited)visibleIssues.push("Some exercises or sets exceeded the workout limit and were not included.");
-  const applied=exercises.slice(0,preview.length).map(({source})=>source).filter(Boolean);
-  const rejected=[...issues.map(({source})=>source.trim()),...exercises.slice(preview.length).map(({source})=>source)];
-  const unapplied=[...new Set(rejected.filter(source=>source&&(text===undefined||text.includes(source))&&
-    !applied.some(fragment=>fragment.includes(source)||source.includes(fragment))))];
+  const omitted=exercises.filter(({item},i)=>i>=preview.length&&item!==exercises[i-1]?.item);
+  const rejected=[...issues.map(({source})=>source),...omitted.map(({item})=>item.source)];
+  const unapplied=rejected.filter(source=>source.trim()&&(text===undefined||text.includes(source)));
   return {exercises:preview,issues:visibleIssues,unapplied};
 }
 
