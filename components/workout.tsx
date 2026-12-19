@@ -6,12 +6,14 @@ import { blankRow,completedSetError,type Draft,type SetRow } from "@/lib/trainin
 import type { Club,Dashboard,FullWorkout,Profile } from "@/lib/view";
 import { elapsedWorkoutSeconds,summarize } from "@/lib/workout-math";
 import { platesFor } from "@/lib/plates";
+import { applyTextResults } from "@/lib/workout-text";
+import { WorkoutText } from "./workout-text";
 import { dayLabel,Empty,formatNumber,Header,Icon,Link,NumberField,State } from "./common";
 
 export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;startRequestedAt?:string;pending?:{operation:string;visibility:Profile["sharing"];finishedAt?:string}};
-type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refresh:()=>Promise<void>;today:string;initial?:LocalWorkout;otherWorkout?:string};
+type Props={id:string;club:Club;profile:Profile;latest:Dashboard["latest"];refresh:()=>Promise<void>;today:string;initial?:LocalWorkout;otherWorkout?:string;workoutText?:boolean};
 
-export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,otherWorkout}:Props){
+export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,otherWorkout,workoutText}:Props){
   const [model,setModel]=useState<LocalWorkout|null>(initial??null),[error,setError]=useState(""),[denied,setDenied]=useState(false);
   const [busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[finishing,setFinishing]=useState(false),[conflict,setConflict]=useState<FullWorkout|null>(null);
   const [savingLocally,setSavingLocally]=useState(false);
@@ -211,6 +213,8 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
      <div><Icon name="clock"/><span><small>REST TIMER</small><strong>{formatTime(remaining)}</strong></span></div></div>}
     {active&&startedAt&&canEdit&&<div className="timer-actions"><button className="button" onClick={()=>{const stamp=wallClock();if(details.pausedAt){const delta=Math.max(0,stamp-details.pausedAt);patch({pausedAt:null,pausedMs:details.pausedMs+delta,restEnd:details.restEnd&&details.restEnd>details.pausedAt?details.restEnd+delta:details.restEnd});}else patch({pausedAt:stamp});}}>{details.pausedAt?"Resume":"Pause"}</button>
       <button className="button" onClick={()=>patch({restEnd:Math.max(details.restEnd??0,details.pausedAt??Date.now())+30000})}>+30s rest</button>{remaining>0&&<button className="button" onClick={()=>patch({restEnd:null})}>Skip rest</button>}</div>}
+    {workoutText&&!offline&&canEdit&&(startedAt||editing)&&<WorkoutText key={profile.units} club={club.id} mode="log" workout={id} units={profile.units}
+      apply={entries=>{const draft=current.current!.draft;patch({rows:applyTextResults(draft.rows,entries,profile.units,draft.units)});}}/>}
     {!active&&!editing&&<section className="card card-pad"><div className="section-line"><h2>Session summary</h2><Icon name="check"/></div>
       {!!workout.milestones?.length&&<p className="tag record"><Icon name="record" size={14}/> New personal record · {workout.milestones.join(", ").replaceAll("-"," ")}</p>}
       <div className="summary-grid"><div><b>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</b><small>Work volume</small></div><div><b>{finished}</b><small>Completed sets / segments</small></div>{summary.moving>0&&<div><b>{formatTime(summary.moving)}</b><small>Moving time · {formatNumber(fromMillimeters(summary.distance,details.units),2)} {unitD}</small></div>}</div>

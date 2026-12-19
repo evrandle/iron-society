@@ -2,7 +2,7 @@ import type { Draft, Exercise, SetRow } from "./training";
 export type Member={id:string;name:string;initials:string;role:"owner"|"commissioner"|"member"};
 export type Profile=Omit<Member,"role">&{email:string;units:Draft["units"];timezone:string;days:number[];sharing:"club"|"private";onboarded:boolean};
 export type Club={id:string;name:string;timezone:string;role:Member["role"]};
-export type Bootstrap={demo:boolean;sandbox:boolean;emailLogin:boolean;demoAthletes:{name:string;email:string;initials:string}[];actor:Profile|null;clubs:Club[]};
+export type Bootstrap={demo:boolean;sandbox:boolean;emailLogin:boolean;workoutText:boolean;demoAthletes:{name:string;email:string;initials:string}[];actor:Profile|null;clubs:Club[]};
 export type InvitationPreview={name:string;status:"available"|"wrong-account"|"accepted";expires_at:string;memberClub:string|null};
 export type Occurrence={id:string;athlete:string;title:string;due:string;original_due:string;status:"scheduled"|"skipped";completed:string|null;started:string|null;flexible:boolean;version:number;mine:boolean;prescription:{exercises:Exercise[];units:Draft["units"]}|null};
 export type Plan={id:string;plan:string;title:string;author:string;version:number;starts_on:string;weeks:number;weekdays:number[];lighter_weeks:number[];exercises:Exercise[];joined:boolean;load_overrides_g:Record<string,number>;input_units:Draft["units"];votes_for:number;votes_against:number;my_vote:boolean|null};

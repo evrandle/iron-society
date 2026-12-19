@@ -1,0 +1,53 @@
+import { afterEach,describe,expect,it,vi } from "vitest";
+import { fakeWorkoutText,parseWorkoutText,textInput,workoutTextAvailable } from "../lib/server/workout-text";
+import { applyTextResults,extractedText,mapWorkoutText } from "../lib/workout-text";
+import { blankRow } from "../lib/training";
+
+afterEach(()=>vi.unstubAllEnvs());
+describe("workout notes",()=>{
+  it("validates requests and extracted JSON",()=>{
+    expect(textInput.safeParse({mode:"plan",text:"a".repeat(2001)}).success).toBe(false);
+    expect(textInput.safeParse({mode:"log",text:"bench 100x5"}).success).toBe(false);
+    const output=fakeWorkoutText("bench 5x5 @185","plan");
+    expect(extractedText.safeParse(output).success).toBe(true);
+    expect(extractedText.safeParse({...output,entries:[{...output.entries[0],load:"185"}]}).success).toBe(false);
+    expect(extractedText.safeParse({...output,unexpected:true}).success).toBe(false);
+  });
+  it("maps catalog aliases, units, rest and flags incomplete fragments",()=>{
+    const result=mapWorkoutText(fakeWorkoutText("bench 5x5 @185 lb rest 2 min, rows 3x10, 2 mi easy run; some lifts","plan"),"plan","metric");
+    expect(result.exercises).toMatchObject([
+      {name:"Bench press",sets:5,reps:5,load:83.915,rest:120},
+      {name:"rows",sets:3,reps:10},
+      {name:"Run",distance:3.218688,pace:"easy"}
+    ]);
+    expect(result.issues).toEqual(["Could not read: some lifts"]);
+  });
+  it("fills unchecked prescribed sets and appends extra sets without overwriting results",()=>{
+    const entry={name:"Bench press",kind:"strength" as const,load:75,reps:4,rest:60,sets:2};
+    const completed={...blankRow(entry),done:true};
+    const unchecked=blankRow(entry);
+    const {exercises,issues}=mapWorkoutText(fakeWorkoutText("bench 185x5,4; rows 135x10x3; 2 mi easy run","log"),"log","imperial");
+    expect(issues).toHaveLength(1);
+    const rows=applyTextResults([completed,unchecked],exercises,"imperial","imperial");
+    expect(rows[0]).toBe(completed);
+    expect(rows[1]).toMatchObject({id:unchecked.id,load:185,reps:5,done:true});
+    expect(rows[2]).toMatchObject({exercise:"Bench press",load:185,reps:4,done:true});
+    expect(rows.slice(3)).toHaveLength(3);
+    expect(rows[5]).toMatchObject({exercise:"rows",load:135,reps:10,done:true});
+  });
+  it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
+    vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
+    const input={mode:"plan" as const,text:"bench 5x5 @185"};
+    const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({status:"completed",output:[
+      {type:"message",content:[{type:"output_text",text:JSON.stringify(fakeWorkoutText(input.text,input.mode))}]}
+    ]}));
+    expect((await parseWorkoutText(input,"imperial",[],fetcher)).exercises[0]).toMatchObject({name:"Bench press",load:185});
+    const [url,request]=fetcher.mock.calls[0];
+    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(JSON.parse(request!.body as string)).toMatchObject({model:"gpt-5.4-mini",store:false,text:{format:{strict:true,type:"json_schema"}}});
+    fetcher.mockResolvedValue(Response.json({error:"private provider detail"},{status:400}));
+    await expect(parseWorkoutText(input,"imperial",[],fetcher)).rejects.toMatchObject({status:502,message:"Couldn't convert these workout notes. Try again or enter the workout manually."});
+    vi.stubEnv("OPENAI_API_KEY","");vi.stubEnv("IRON_LLM_MODE","fake");vi.stubEnv("IRON_DEPLOYMENT","production");
+    expect(workoutTextAvailable()).toBe(false);
+  });
+});
