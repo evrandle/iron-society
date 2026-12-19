@@ -12,9 +12,11 @@ export const planInput=z.object({
   weekdays:z.array(z.number().int().min(1).max(7)).min(1).max(7),
   lighter:z.array(z.number().int().min(1).max(52)).max(52).default([]),exercises
 });
+const designExercises=exercises.refine(rows=>rows.every(row=>row.kind!=="strength"||row.repsMax===undefined||row.repsMax>=row.reps),
+  "Maximum reps must be at least the minimum reps.");
 export const templateInput=z.object({ id:uuid.optional(), version:z.number().int().positive().optional(),
-  name:z.string().trim().min(1).max(100), exercises, visibility:sharing });
-const design=z.object({name:templateInput.shape.name,exercises});
+  name:z.string().trim().min(1).max(100), exercises:designExercises, visibility:sharing });
+const design=z.object({name:templateInput.shape.name,exercises:designExercises});
 export const partnersInput=z.array(uuid).max(50).default([]);
 export const placementInput=z.object({due:date,source:z.union([
   z.object({template:uuid}),design,
@@ -27,7 +29,9 @@ export const groupWorkoutInput=z.object({id:uuid,workout:groupSource.nullable()}
 export async function saveTemplate(c:ClubContext,input:z.infer<typeof templateInput>,mode:string) {
   const params=[c.id,c.athlete,input.name,JSON.stringify(input.exercises),input.visibility,mode];
   const {rows:[row]}=input.id ?
-    await db.query("update templates set name=$3,exercises=$4,visibility=$5,input_units=$6,version=version+1 where club=$1 and athlete=$2 and id=$7 and version=$8 returning id,version",[...params,input.id,input.version]) :
+    await db.query(`update templates set name=$3,exercises=$4,visibility=case when library_key is not null then 'club' else $5::sharing end,
+      input_units=$6,version=version+1 where club=$1 and (athlete=$2 or (library_key is not null and $9)) and id=$7 and version=$8 returning id,version`,
+    [...params,input.id,input.version,c.role==="owner"]) :
     await db.query("insert into templates(club,athlete,name,exercises,visibility,input_units) values($1,$2,$3,$4,$5,$6) returning id,version",params);
   if(!row) throw new Problem(409,"The template changed. Refresh before saving.");
   return row;
@@ -35,15 +39,17 @@ export async function saveTemplate(c:ClubContext,input:z.infer<typeof templateIn
 export async function favoriteTemplate(c:ClubContext,id:string,on:boolean) {
   if(on) {
     const {rowCount}=await db.query(`insert into favorites(club,athlete,template)
-      select t.club,$2,t.id from templates t join memberships m on m.club=t.club and m.athlete=t.athlete and m.status='active'
-      where t.club=$1 and t.id=$3 and (t.athlete=$2 or t.visibility='club') on conflict do nothing`,[c.id,c.athlete,id]);
+      select t.club,$2,t.id from templates t left join memberships m on m.club=t.club and m.athlete=t.athlete and m.status='active'
+      where t.club=$1 and t.id=$3 and (t.library_key is not null or m.athlete is not null and (t.athlete=$2 or t.visibility='club'))
+      on conflict do nothing`,[c.id,c.athlete,id]);
     return {changed:!!rowCount};
   }
   await db.query("delete from favorites where club=$1 and athlete=$2 and template=$3",[c.id,c.athlete,id]);
   return {changed:true};
 }
 export async function deleteTemplate(c:ClubContext,id:string,version:number){
-  const {rowCount}=await db.query("delete from templates where club=$1 and athlete=$2 and id=$3 and version=$4",[c.id,c.athlete,id,version]);
+  const {rowCount}=await db.query("delete from templates where club=$1 and (athlete=$2 or (library_key is not null and $5)) and id=$3 and version=$4",
+    [c.id,c.athlete,id,version,c.role==="owner"]);
   if(!rowCount)throw new Problem(409,"The template is no longer editable. Refresh and try again.");
 }
 export async function placeWorkout(c:ClubContext,input:z.infer<typeof placementInput>,mode:string){
@@ -352,8 +358,8 @@ export async function updatePlacementPartners(c:ClubContext,input:z.infer<typeof
 async function groupPrescription(client:PoolClient,c:ClubContext,source:z.infer<typeof groupSource>|null|undefined):Promise<GroupPrescription|null>{
   if(!source)return null;
   const {rows:[row]}=await client.query<PartnerSource>(source.kind==="template"?
-    `select t.name,t.exercises,t.input_units units from templates t join memberships m on (m.club,m.athlete)=(t.club,t.athlete) and m.status='active'
-      where t.club=$1 and t.id=$2 and (t.athlete=$3 or t.visibility='club')`:
+    `select t.name,t.exercises,t.input_units units from templates t left join memberships m on (m.club,m.athlete)=(t.club,t.athlete) and m.status='active'
+      where t.club=$1 and t.id=$2 and (t.library_key is not null or m.athlete is not null and (t.athlete=$3 or t.visibility='club'))`:
     `select coalesce(v.session_title,p.title) name,v.exercises,v.input_units units from plan_versions v
       join plans p on p.id=v.plan join memberships m on (m.club,m.athlete)=(p.club,p.author) and m.status='active'
       where v.club=$1 and v.id=$2`,source.kind==="template"?[c.id,source.id,c.athlete]:[c.id,source.id]);

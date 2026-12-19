@@ -113,6 +113,14 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
       const guestRun=(await state(guest,club)).occurrences.find(item=>item.mine&&item.title===`Renamed ${name}`)!;
       expect(guestRun.prescription?.exercises[0].seconds).toBe(seconds);
     }
+    const library=(await state(owner,club)).templates.find(item=>item.library_key&&item.exercises.some(row=>row.repsMax&&row.instructions))!;
+    const prescribed=library.exercises.find(row=>row.repsMax&&row.instructions)!;
+    await ok(send("place-workout",{due:today,source:{template:library.id},partners:[athlete.id]}));
+    const shared=(await state(guest,club)).occurrences.find(item=>item.mine&&item.title===library.name)!;
+    const sharedDraft=await preview(guest,shared.id);
+    expect((await workout(guest,club,sharedDraft.id)).draft.rows).toContainEqual(expect.objectContaining({
+      exercise:prescribed.name,targetReps:[prescribed.reps,prescribed.repsMax],instructions:prescribed.instructions
+    }));
   }finally{await guest.dispose();}
 });
 async function invite(caller:APIRequestContext,club:string){

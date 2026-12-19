@@ -1,7 +1,7 @@
 "use client";
 import { useId,useState,type FormEvent } from "react";
 import { api,APIError } from "@/lib/client";
-import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,placementDesign,planLifts,previousPlanLoad,standards,type Exercise } from "@/lib/training";
+import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,placementDesign,planLifts,previousPlanLoad,standards,strengthMovements,type Exercise } from "@/lib/training";
 import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
 import CsvImport from "./csv-import";
@@ -44,10 +44,12 @@ export function Train({data,club,profile,action,start,onPlaced,workoutText,initi
     {tab==="quick"&&<section className="card card-pad"><h2>Log a workout</h2><p>Start an empty session and add strength sets or cardio segments. Use a past date to log historical training.</p>
     <Form label="Start quick workout" submit={d=>start(value(d,"title"),undefined,{date:value(d,"when")||undefined})}><label>Workout name<input name="title" required maxLength={100} defaultValue="Quick workout"/></label><label>Date<input name="when" type="date" max={data.today} defaultValue={data.today}/></label></Form></section>}
     {tab==="templates"&&<section className="card card-pad"><div className="section-line"><h2>Saved templates</h2><button className="button button-primary" onClick={()=>setForm({})}><Icon name="plus"/>New template</button></div>
-      {data.templates.length?data.templates.map(item=><details key={item.id} className="list-row plan-row"><summary><strong>{item.favorite?"★ ":""}{item.name}</strong><small>{item.exercises.length} movements · {item.visibility==="club"?"Club":"Private"}</small></summary><p>{item.exercises.map(row=>row.name).join(" · ")}</p>
+      {data.templates.length?data.templates.map(item=><details key={item.id} className="list-row plan-row"><summary><strong>{item.favorite?"★ ":""}{item.name}</strong><small>{item.exercises.length} movements · {item.library_key?"Iron Society library · 45–60 min":item.visibility==="club"?"Club":"Private"}</small></summary>
+      <ul>{item.exercises.map((row,i)=><li key={i}>{row.name} · {row.kind==="strength"?`${row.sets} × ${row.reps}${row.repsMax!==undefined?`–${row.repsMax}`:""}`:`${row.sets} segment(s)`}{row.instructions&&` · ${row.instructions}`}</li>)}</ul>
+      {item.library_key&&<p>Warm up for 8–12 minutes, including lighter sets of the first lift. Pick loads for the listed effort: RPE 8 means about two reps left in reserve.</p>}
       <div className="actions"><button className="button button-primary" onClick={()=>void start(item.name,undefined,{design:{template:item.id}}).catch(e=>setError(e.message))}>Start now</button>
       <button className="button" onClick={()=>void action("favorite",{id:item.id,on:!item.favorite}).catch(e=>setError(e.message))}>{item.favorite?"Unfavorite":"Favorite"}</button>
-      {item.athlete===profile.id&&<><button className="button" onClick={()=>setForm({template:item})}>Edit</button>
+      {(item.athlete===profile.id||item.library_key&&data.members.some(member=>member.id===profile.id&&member.role==="owner"))&&<><button className="button" onClick={()=>setForm({template:item})}>Edit</button>
         <button className="button" onClick={()=>{if(confirm(`Delete ${item.name}? Calendar workouts will stay where they are.`))void action("delete-template",{id:item.id,version:item.version}).then(()=>setForm(current=>current?.template?.id===item.id?null:current)).catch(e=>setError(e.message));}}>Delete</button></>}
       <button className="button" onClick={()=>setForm({copy:item})}>Duplicate</button></div>
       <Form label="Place on calendar" submit={async d=>{const due=value(d,"date");await action("place-workout",{due,source:{template:item.id}});onPlaced(due);}}>
@@ -165,7 +167,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
         clearDraft();
       }else{
         const target=draft.mode.kind==="edit"?{id:draft.mode.id,version:draft.mode.version}:undefined;
-        const saved=await action<{id:string;version:number}>("template",{...target,...design,visibility:value(d,"visibility")});
+        const saved=await action<{id:string;version:number}>("template",{...target,...design,visibility:template?.library_key?"club":value(d,"visibility")});
         setDraft(current=>({...current,mode:{kind:"edit",...saved}}));
         clearDraft();
         if(close)close();else setMessage("Template saved.");
@@ -182,13 +184,13 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     {club&&workoutText&&<WorkoutText club={club} mode="plan" units={profile.units} apply={setRows}/>}
     <form className="form" onSubmit={submit}>
     <label>{close&&!placement?"Template name":"Workout name"}<input name="name" required maxLength={100} value={draft.name} onChange={e=>updateDraft({name:e.target.value})}/></label>
-    {!placement&&<label>Template visibility<select name="visibility" value={draft.visibility} onChange={e=>updateDraft({visibility:e.target.value})}><option value="private">Only me</option><option value="club">Share with club</option></select></label>}
-    <datalist id={`${catalog}-strength`}>{Object.values(standards).filter(item=>item.type==="load"||item.type==="reps").map(item=><option key={item.name} value={item.name}/>)}</datalist>
+    {!placement&&(template?.library_key?<p className="meta">Iron Society library · Shared with club</p>:<label>Template visibility<select name="visibility" value={draft.visibility} onChange={e=>updateDraft({visibility:e.target.value})}><option value="private">Only me</option><option value="club">Share with club</option></select></label>)}
+    <datalist id={`${catalog}-strength`}>{strengthMovements.map(name=><option key={name} value={name}/>)}</datalist>
     <datalist id={`${catalog}-cardio`}><option value="Run"/>{Object.values(standards).filter(item=>item.type==="time").map(item=><option key={item.name} value={item.name}/>)}</datalist>
     {rows.map((row,i)=><fieldset key={i}><legend>{row.kind==="strength"?"Strength exercise":"Cardio prescription"} {i+1}</legend><div className="form-grid">
       <label>Movement<input required maxLength={100} list={`${catalog}-${row.kind}`} value={row.name} onChange={e=>patch(i,{name:e.target.value})}/></label>
       <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} step={1} change={sets=>patch(i,{sets:sets??1})}/>
-      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={1} step={1} change={repsMax=>patch(i,{repsMax})}/>
+      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={row.reps} step={1} change={repsMax=>patch(i,{repsMax})}/>
       <ExerciseNum label={`Fixed load (${profile.units==="metric"?"kg":"lb"})`} value={row.load} change={load=>patch(i,{load})}/>
       <ExerciseNum label="% of estimated max (optional)" value={row.fraction===undefined?undefined:row.fraction*100} change={fraction=>patch(i,{fraction:fraction===undefined?undefined:fraction/100})}/>
       <ExerciseNum label="Effort target (RPE)" value={row.effort} change={effort=>patch(i,{effort})}/><label>Superset group<input value={row.superset??""} onChange={e=>patch(i,{superset:e.target.value})}/></label></>:

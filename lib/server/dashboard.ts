@@ -144,8 +144,10 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       from plans p join memberships m on m.club=p.club and m.athlete=p.author and m.status='active'
       join plan_versions v on v.plan=p.id left join enrollments e on e.plan_version=v.id and e.athlete=$2
       where p.club=$1 order by v.created_at desc,v.version desc limit 50`,[c.id,c.athlete]),
-    db.query(`select t.*, f.template is not null favorite from templates t join memberships m on m.club=t.club and m.athlete=t.athlete and m.status='active'
-      left join favorites f on f.template=t.id and f.athlete=$2 where t.club=$1 and (t.athlete=$2 or t.visibility='club') order by favorite desc,t.name limit 60`,[c.id,c.athlete]),
+    db.query(`select t.*, f.template is not null favorite from templates t left join memberships m on m.club=t.club and m.athlete=t.athlete and m.status='active'
+      left join favorites f on f.template=t.id and f.athlete=$2
+      where t.club=$1 and (t.library_key is not null or m.athlete is not null and (t.athlete=$2 or t.visibility='club'))
+      order by favorite desc,t.name,t.id`,[c.id,c.athlete]),
     db.query(`select o.id,o.athlete,a.name,o.metric,o.protocol,o.value,o.visibility,o.performed_at,
       case when o.athlete=$2 then o.workout end workout ${visibleObs} order by o.performed_at desc limit 1200`,[c.id,c.athlete]),
     db.query(`select * from (select o.athlete,a.name,o.metric,o.protocol,o.value,o.performed_at,

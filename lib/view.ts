@@ -6,7 +6,7 @@ export type Bootstrap={demo:boolean;sandbox:boolean;emailLogin:boolean;workoutTe
 export type InvitationPreview={name:string;status:"available"|"wrong-account"|"accepted";expires_at:string;memberClub:string|null};
 export type Occurrence={id:string;athlete:string;title:string;due:string;original_due:string;status:"scheduled"|"skipped";completed:string|null;started:string|null;flexible:boolean;version:number;mine:boolean;prescription:{exercises:Exercise[];units:Draft["units"]}|null;partners:{id:string;mine:boolean;host:string;members:string[]}|null};
 export type Plan={id:string;plan:string;title:string;author:string;version:number;starts_on:string;weeks:number;weekdays:number[];lighter_weeks:number[];exercises:Exercise[];joined:boolean;load_overrides_g:Record<string,number>;input_units:Draft["units"];votes_for:number;votes_against:number;my_vote:boolean|null};
-export type Template={id:string;athlete:string;name:string;visibility:Profile["sharing"];version:number;favorite:boolean;exercises:Exercise[];input_units:Draft["units"]};
+export type Template={id:string;athlete:string|null;library_key:string|null;name:string;visibility:Profile["sharing"];version:number;favorite:boolean;exercises:Exercise[];input_units:Draft["units"]};
 export type Meetup={id:string;title:string;due:string;host:string;attending:number;my_rsvp:boolean|null;mine:boolean;
   workout:{kind:"template"|"plan";id:string|null;name:string}|null;
   attendees:{id:string;name:string;attending:boolean;result:Pick<Workout,"id"|"volume_g"|"distance_mm"|"visibility">&(
