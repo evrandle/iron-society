@@ -238,8 +238,8 @@ async function replaceUnstarted(client:PoolClient,occurrence:string,title:string
   const {rows:[previous]}=await client.query<{prescription:{exercises:Exercise[];units:Draft["units"]}}>(
     "select prescription from occurrences where id=$1",[occurrence]);
   const {rows:baselineRows,...baseline}=prepare(previous.prescription.exercises,previous.prescription.units);
-  await client.query(`update workouts set title=$2,draft=$3,version=version+1
-    where occurrence=$1 and status='active' and started_at is null and draft-'rows'=$4::jsonb
+  await client.query(`update workouts set title=$2,draft=$3::jsonb || jsonb_build_object('note',coalesce(draft->>'note','')),version=version+1
+    where occurrence=$1 and status='active' and started_at is null and draft-'rows'-'note'=($4::jsonb-'note')
     and (select coalesce(jsonb_agg(row-'id' order by position),'[]') from jsonb_array_elements(draft->'rows') with ordinality as sets(row,position))=$5::jsonb`,
   [occurrence,title,JSON.stringify(prepare(rows,mode)),JSON.stringify(baseline),JSON.stringify(baselineRows.map(row=>({...row,id:undefined})))]);
 }

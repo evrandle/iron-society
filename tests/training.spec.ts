@@ -61,6 +61,8 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
     const preview=async(client:APIRequestContext,occurrence:string)=>ok<{id:string}>(mutation(client,"start",club,{occurrence,title,units:"imperial",operation:randomUUID(),deferStart:true}));
     const hostDraft=await preview(owner,(await scheduled(owner)).id);
     const guestDraft=await preview(guest,(await scheduled(guest)).id);
+    const guestBeforeEdit=await workout(guest,club,guestDraft.id);
+    await ok(mutation(guest,"draft",club,{id:guestDraft.id,version:guestBeforeEdit.version,draft:{...guestBeforeEdit.draft,note:"Keep this private note"}}));
     await page.getByRole("button",{name:"Edit workout and lifting partners"}).press("Enter");
     await expect(picker.getByRole("checkbox",{name:athlete.name})).toBeChecked();
     await expect(page.getByLabel("Maximum reps (optional)")).toHaveValue("");
@@ -75,6 +77,7 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
       expect(refreshed.draft.rows.map(row=>row.load)).toEqual([115,115,115]);
     }
     const guestPreview=await workout(guest,club,guestDraft.id);
+    expect(guestPreview.draft.note).toBe("Keep this private note");
     const edited={...guestPreview.draft,note:"My setup",rows:guestPreview.draft.rows.map((row,index)=>index===0?{...row,load:105}:row)};
     await ok(mutation(guest,"draft",club,{id:guestDraft.id,version:guestPreview.version,draft:edited}));
     const newLoad={...lift,sets:3,load:125};
