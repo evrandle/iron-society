@@ -4,7 +4,7 @@ export type Profile=Omit<Member,"role">&{email:string;units:Draft["units"];timez
 export type Club={id:string;name:string;timezone:string;role:Member["role"]};
 export type Bootstrap={demo:boolean;sandbox:boolean;emailLogin:boolean;workoutText:boolean;demoAthletes:{name:string;email:string;initials:string}[];actor:Profile|null;clubs:Club[]};
 export type InvitationPreview={name:string;status:"available"|"wrong-account"|"accepted";expires_at:string;memberClub:string|null};
-export type Occurrence={id:string;athlete:string;title:string;due:string;original_due:string;status:"scheduled"|"skipped";completed:string|null;started:string|null;flexible:boolean;version:number;mine:boolean;prescription:{exercises:Exercise[];units:Draft["units"]}|null};
+export type Occurrence={id:string;athlete:string;title:string;due:string;original_due:string;status:"scheduled"|"skipped";completed:string|null;started:string|null;flexible:boolean;version:number;mine:boolean;prescription:{exercises:Exercise[];units:Draft["units"]}|null;partners:{id:string;mine:boolean;host:string;members:string[]}|null};
 export type Plan={id:string;plan:string;title:string;author:string;version:number;starts_on:string;weeks:number;weekdays:number[];lighter_weeks:number[];exercises:Exercise[];joined:boolean;load_overrides_g:Record<string,number>;input_units:Draft["units"];votes_for:number;votes_against:number;my_vote:boolean|null};
 export type Template={id:string;athlete:string;name:string;visibility:Profile["sharing"];version:number;favorite:boolean;exercises:Exercise[];input_units:Draft["units"]};
 export type Meetup={id:string;title:string;due:string;host:string;attending:number;my_rsvp:boolean|null;mine:boolean;
@@ -14,7 +14,7 @@ export type Meetup={id:string;title:string;due:string;host:string;attending:numb
     | {units?:never;rows?:never})|null}[]};
 export type Workout={id:string;title:string;local_date:string;visibility:Profile["sharing"];volume_g:string;distance_mm:string};
 export type WorkoutHistory={items:Workout[];next:string|null};
-export type FullWorkout=Workout&{club:string;athlete:string;version:number;status:"active"|"completed";draft:Draft;started_at:string|null;finished_at:string|null;occurrence:string|null;milestones?:string[];private_provider?:"strava"|"apple-health"|null};
+export type FullWorkout=Workout&{club:string;athlete:string;version:number;status:"active"|"completed";draft:Draft;started_at:string|null;finished_at:string|null;occurrence:string|null;milestones?:string[];group?:{title:string;results:{name:string;volume:string;distance:string}[]}|null;private_provider?:"strava"|"apple-health"|null};
 export type Observation={id:string;athlete:string;name:string;metric:string;protocol:string;value:string;visibility:Profile["sharing"];performed_at:string;workout:string|null};
 export type Goal={id:string;athlete:string;title:string;metric:string;progress:number;protocol:string;baseline:string;target:string;current:string|null;baseline_on:string;deadline:string|null;horizon:string;visibility:Profile["sharing"];archived:boolean;version:number};
 export type FeedItem=Workout&{name:string;initials:string;athlete:string;performed_at:string;reactions:number;reacted:boolean;prs:string[];comments:{id:string;name:string;body:string;athlete:string}[];group?:never};

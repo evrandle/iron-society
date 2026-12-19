@@ -122,6 +122,11 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       case when o.athlete=$2 then (select w.id from workouts w where w.occurrence=o.id and w.status='completed') end completed,
       case when o.athlete=$2 then (select w.id from workouts w where w.occurrence=o.id and w.status='active' and w.started_at is not null) end started,
       (o.athlete=$2 and o.flexible) flexible,
+      case when o.athlete=$2 then (select jsonb_build_object('id',g.id,'mine',g.host=$2,'host',a.name,
+        'members',coalesce((select jsonb_agg(r.athlete order by r.athlete) from group_rsvps r
+          join memberships m on (m.club,m.athlete)=(r.club,r.athlete) and m.status='active'
+          where r.group_workout=g.id and r.attending and r.athlete<>g.host),'[]'))
+        from group_workouts g join athletes a on a.id=g.host where g.id=o.group_workout and g.partner_session) end partners,
       (o.athlete=$2) mine from occurrences o join memberships m on m.club=o.club and m.athlete=o.athlete and m.status='active'
       where o.club=$1 and o.status<>'superseded' and ((o.due between $3 and $4) or (o.athlete=$2 and o.due<$3 and o.status='scheduled'
         and not exists(select 1 from workouts w where w.occurrence=o.id and w.status='completed')))
@@ -195,7 +200,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
         left join workouts w on w.occurrence=o.id and w.status='completed' and (w.visibility='club' or w.athlete=$2)
         where r.group_workout=g.id and (r.attending or w.id is not null)) attendees
       from group_workouts g join athletes a on a.id=g.host join memberships m on m.club=g.club and m.athlete=g.host and m.status='active'
-      where g.club=$1 and g.due between $3 and $4 order by g.due,g.id limit 50`,[c.id,c.athlete,start,end])
+      where g.club=$1 and not g.partner_session and g.due between $3 and $4 order by g.due,g.id limit 50`,[c.id,c.athlete,start,end])
   ]);
   const latest:Record<string,{load:number;reps:number;units:string}>={};
   for(const {draft} of lastSets.rows) for(const set of draft.rows) {

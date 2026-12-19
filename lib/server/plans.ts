@@ -15,9 +15,11 @@ export const planInput=z.object({
 export const templateInput=z.object({ id:uuid.optional(), version:z.number().int().positive().optional(),
   name:z.string().trim().min(1).max(100), exercises, visibility:sharing });
 const design=z.object({name:templateInput.shape.name,exercises});
+export const partnersInput=z.array(uuid).max(50).default([]);
 export const placementInput=z.object({due:date,source:z.union([
   z.object({template:uuid}),design,
-])});
+]),partners:partnersInput});
+export const placementPartnersInput=z.object({id:uuid,version:z.number().int().positive(),partners:partnersInput,design:design.optional()});
 export const moveInput=z.object({id:uuid,due:date,version:z.number().int().positive(),future:z.boolean().default(false),allowOverlap:z.boolean().default(false)});
 const groupSource=z.object({kind:z.enum(["template","plan"]),id:uuid});
 export const groupInput=z.object({title:z.string().trim().min(1).max(100),due:date,workout:groupSource.nullish()});
@@ -47,18 +49,28 @@ export async function deleteTemplate(c:ClubContext,id:string,version:number){
 export async function placeWorkout(c:ClubContext,input:z.infer<typeof placementInput>,mode:string){
   if(input.due<todayFor(c))throw new Problem(400,"Select today or a future date.");
   return transaction(async client=>{
-    const rows=await resolveDesign(client,c,input.source,mode);
-    const {rows:[placed]}=await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,flexible)
-      values($1,$2,$3,$4,$4,$5,$6,true) returning id`,
-    [c.id,c.athlete,rows.name,input.due,JSON.stringify({units:mode,exercises:rows.exercises}),now()]);
-    return placed;
+    if(input.partners.length)await client.query("select id from clubs where id=$1 for update",[c.id]);
+    const source=await designSource(client,c,input.source,mode);
+    const rows=await scaleExercises(client,c,source.exercises,source.units,mode,{});
+    return insertPlacement(client,c,input.due,source,rows,mode,input.partners);
   });
 }
 export const workoutDesignInput=placementInput.shape.source;
-export async function resolveDesign(client:PoolClient,c:ClubContext,input:z.infer<typeof workoutDesignInput>,mode:string){
+export async function designSource(client:PoolClient,c:ClubContext,input:z.infer<typeof workoutDesignInput>,mode:string){
   const source="template" in input?await groupPrescription(client,c,{kind:"template",id:input.template}):{...input,units:mode};
   if(!source)throw new Problem(404,"Workout template not found.");
-  return {name:source.name,exercises:await scaleExercises(client,c,source.exercises,source.units,mode,{})};
+  return source;
+}
+export async function resolveDesign(client:PoolClient,c:ClubContext,input:z.infer<typeof workoutDesignInput>,mode:string){
+  const source=await designSource(client,c,input,mode);
+  return {source,name:source.name,exercises:await scaleExercises(client,c,source.exercises,source.units,mode,{})};
+}
+type PartnerSource={name:string;exercises:Exercise[];units:string};
+export async function insertPlacement(client:PoolClient,c:ClubContext,due:string,source:PartnerSource,rows:Exercise[],mode:string,partners:string[]){
+  const {rows:[placed]}=await client.query<{id:string}>(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,flexible)
+    values($1,$2,$3,$4,$4,$5,$6,true) returning id`,[c.id,c.athlete,source.name,due,JSON.stringify({units:mode,exercises:rows}),now()]);
+  if(partners.length)await syncPartners(client,c,placed.id,due,source,partners);
+  return placed;
 }
 export async function publishPlan(c:ClubContext,input:z.infer<typeof planInput>,mode:string) {
   return transaction(async(client)=>{
@@ -171,6 +183,8 @@ async function scaleExercises(client:PoolClient,c:Pick<ClubContext,"id"|"athlete
 }
 export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInput>) {
   return transaction(async(client)=>{
+    const partner=await lockPartnerPlacement(client,c,input.id);
+    if(partner&&partner.host!==c.athlete)throw new Problem(403,"Ask the host to reschedule this workout.");
     await client.query("select id from athletes where id=$1 for update",[c.athlete]);
     const {rows:[row]}=await client.query(`select o.*,o.due::text as date from occurrences o
       where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status<>'superseded' and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null) for update`,[input.id,c.id,c.athlete]);
@@ -197,6 +211,17 @@ export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInpu
         or committed_at > (date_trunc('week',original_due)::timestamp at time zone $4))
         and date_trunc('week',original_due)<>date_trunc('week',$2::date) then $3 else committed_at end
       where id=$1`,[target.id,target.date,now(),c.timezone]);
+    if(partner){
+      await client.query("update group_workouts set due=$2 where id=$1",[partner.id,input.due]);
+      await client.query(`update occurrences o set due=$3,original_due=case when $4 < (date_trunc('week',original_due)::timestamp at time zone $5)
+        or committed_at > (date_trunc('week',original_due)::timestamp at time zone $5) then $3 else original_due end,
+        committed_at=case when date_trunc('week',original_due)<>date_trunc('week',$3::date) and
+        ($4 < (date_trunc('week',original_due)::timestamp at time zone $5) or committed_at > (date_trunc('week',original_due)::timestamp at time zone $5))
+        then $4 else committed_at end,version=version+1
+        where group_workout=$1 and athlete<>$2 and status<>'superseded'
+        and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null)`,
+      [partner.id,c.athlete,input.due,now(),c.timezone]);
+    }
     return {count:mapped.length};
   });
 }
@@ -205,16 +230,28 @@ async function detachUnstarted(client:PoolClient,occurrence:string){
 }
 export async function removePlacement(c:ClubContext,id:string,version:number){
   return transaction(async client=>{
+    const partner=await lockPartnerPlacement(client,c,id);
     await client.query("select id from athletes where id=$1 for update",[c.athlete]);
     const {rowCount}=await client.query(`update occurrences o set status='superseded',superseded_at=$5,version=version+1
       where id=$1 and club=$2 and athlete=$3 and version=$4 and flexible and status='scheduled'
       and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null)`,[id,c.id,c.athlete,version,now()]);
     if(!rowCount)throw new Problem(409,"Only an unstarted workout can be removed. Refresh the calendar and try again.");
     await detachUnstarted(client,id);
+    if(partner?.host===c.athlete)await syncPartners(client,c,id,partner.due,partner.workout!,[],partner.id);
   });
+}
+async function lockPartnerPlacement(client:PoolClient,c:ClubContext,id:string){
+  await client.query("select id from clubs where id=$1 for update",[c.id]);
+  const {rows:[group]}=await client.query<GroupSession>(`select g.id,g.host,g.title,g.due::text,g.workout from group_workouts g
+    join occurrences o on o.group_workout=g.id where o.id=$1 and o.club=$2 and o.athlete=$3 and g.partner_session for update of g`,
+  [id,c.id,c.athlete]);
+  if(group)await client.query(`select a.id from athletes a where a.id=$2 or exists(
+    select 1 from group_rsvps r where r.group_workout=$1 and r.athlete=a.id) order by a.id for update`,[group.id,c.athlete]);
+  return group;
 }
 export async function skipOccurrence(c:ClubContext,id:string) {
   return transaction(async client=>{
+    if(await lockPartnerPlacement(client,c,id))throw new Problem(400,"Remove this partner workout from your calendar instead.");
     await client.query("select id from athletes where id=$1 for update",[c.athlete]);
     const {rowCount}=await client.query(`update occurrences o set status='skipped',version=version+1 where id=$1 and club=$2 and athlete=$3 and status='scheduled'
       and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null)`,[id,c.id,c.athlete]);
@@ -251,11 +288,60 @@ export async function planMeetup(c:ClubContext,input:z.infer<typeof groupInput>)
     return row;
   });
 }
-type GroupPrescription=z.infer<typeof groupSource>&{name:string;exercises:Exercise[];units:string};
-type GroupSession={id:string;host:string;title:string;due:string;workout:GroupPrescription|null};
+type GroupPrescription=(z.infer<typeof groupSource>|{kind:"design"})&PartnerSource;
+type GroupSession={id:string;host:string;title:string;due:string;workout:GroupPrescription|null;partner_session?:boolean};
+async function syncPartners(client:PoolClient,c:ClubContext,occurrence:string,due:string,source:PartnerSource,partners:string[],groupId?:string,replace=false){
+  const selected=[...new Set(partners)].filter(id=>id!==c.athlete);
+  const {rows:members}=await client.query<{id:string;units:string;active:boolean;attending:boolean|null}>(`select a.id,a.units,
+    coalesce(m.status='active',false) active,r.attending from athletes a
+    left join memberships m on (m.club,m.athlete)=($1,a.id)
+    left join group_rsvps r on (r.group_workout,r.athlete)=($3,a.id)
+    where a.id=any($2::uuid[]) or r.athlete is not null order by a.id for update of a`,[c.id,selected,groupId??null]);
+  if(selected.some(id=>!members.some(member=>member.id===id&&member.active)))throw new Problem(400,"Choose active members of this club.");
+  if(!groupId&&!selected.length)return;
+  const workout:GroupPrescription={...source,kind:"design"};
+  if(!groupId){
+    groupId=(await client.query<{id:string}>(`insert into group_workouts(club,host,title,due,workout,partner_session)
+      values($1,$2,$3,$4,$5,true) returning id`,[c.id,c.athlete,source.name,due,workout])).rows[0].id;
+    await client.query("update occurrences set group_workout=$2 where id=$1",[occurrence,groupId]);
+    await client.query("insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,true)",[groupId,c.id,c.athlete]);
+  }else if(replace){
+    await client.query("update group_workouts set title=$2,workout=$3 where id=$1",[groupId,source.name,workout]);
+  }
+  for(const member of members){
+    if(member.id===c.athlete)continue;
+    const attending=selected.includes(member.id);
+    if(attending===member.attending&&!(attending&&replace))continue;
+    await client.query(`insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,$4)
+      on conflict(group_workout,athlete) do update set attending=excluded.attending`,[groupId,c.id,member.id,attending]);
+    await groupOccurrence(client,c,{id:groupId,host:c.athlete,title:source.name,due,workout,partner_session:true},member.id,member.units,attending,replace);
+  }
+}
+export async function updatePlacementPartners(c:ClubContext,input:z.infer<typeof placementPartnersInput>,mode:string){
+  return transaction(async client=>{
+    await client.query("select id from clubs where id=$1 for update",[c.id]);
+    const {rows:[initial]}=await client.query("select group_workout from occurrences where id=$1 and club=$2 and athlete=$3",[input.id,c.id,c.athlete]);
+    const group=initial?.group_workout?await lockedMeetup(client,c,initial.group_workout):null;
+    if(group&&(!group.partner_session||group.host!==c.athlete))throw new Problem(403,"Only the host can change lifting partners.");
+    await client.query("select id from athletes where id=$1 for update",[c.athlete]);
+    const {rows:[row]}=await client.query(`select o.title,o.due::text,o.prescription,o.version from occurrences o where
+      o.id=$1 and o.club=$2 and o.athlete=$3 and o.flexible and o.status='scheduled' and o.due>=$4
+      and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null) for update`,
+    [input.id,c.id,c.athlete,todayFor(c)]);
+    if(!row||row.version!==input.version)throw new Problem(409,"Only the current unstarted workout can be changed.");
+    const source=input.design?{...input.design,units:mode}:group?.workout??{name:row.title,...row.prescription};
+    if(input.design){
+      const scaled=await scaleExercises(client,c,source.exercises,source.units,mode,{});
+      await detachUnstarted(client,input.id);
+      await client.query("update occurrences set title=$2,prescription=$3 where id=$1",[input.id,source.name,JSON.stringify({units:mode,exercises:scaled})]);
+    }
+    await syncPartners(client,c,input.id,row.due,source,input.partners,group?.id,!!input.design);
+    await client.query("update occurrences set version=version+1 where id=$1",[input.id]);
+  });
+}
 async function groupPrescription(client:PoolClient,c:ClubContext,source:z.infer<typeof groupSource>|null|undefined):Promise<GroupPrescription|null>{
   if(!source)return null;
-  const {rows:[row]}=await client.query<Pick<GroupPrescription,"name"|"exercises"|"units">>(source.kind==="template"?
+  const {rows:[row]}=await client.query<PartnerSource>(source.kind==="template"?
     `select t.name,t.exercises,t.input_units units from templates t join memberships m on (m.club,m.athlete)=(t.club,t.athlete) and m.status='active'
       where t.club=$1 and t.id=$2 and (t.athlete=$3 or t.visibility='club')`:
     `select coalesce(v.session_title,p.title) name,v.exercises,v.input_units units from plan_versions v
@@ -264,10 +350,10 @@ async function groupPrescription(client:PoolClient,c:ClubContext,source:z.infer<
   if(!row)throw new Problem(404,"Workout attachment not found.");
   return {...source,...row};
 }
-async function lockedMeetup(client:PoolClient,c:ClubContext,id:string){
-  const {rows:[group]}=await client.query<GroupSession>(`select g.id,g.host,g.title,g.due::text,g.workout from group_workouts g
+async function lockedMeetup(client:PoolClient,c:ClubContext,id:string,allowPastPartner=false){
+  const {rows:[group]}=await client.query<GroupSession>(`select g.id,g.host,g.title,g.due::text,g.workout,g.partner_session from group_workouts g
     join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
-    where g.club=$1 and g.id=$2 and g.due>=$3 for update of g`,[c.id,id,todayFor(c)]);
+    where g.club=$1 and g.id=$2 and (g.due>=$3 or ($4 and g.partner_session)) for update of g`,[c.id,id,todayFor(c),allowPastPartner]);
   if(!group)throw new Problem(404,"Upcoming meetup not found.");
   return group;
 }
@@ -290,10 +376,11 @@ async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezo
   if(existing){
     await detachUnstarted(client,existing.id);
     await client.query(`update occurrences set prescription=$2,version=version+1,
+      title=case when $6 then $5 else title end,due=case when $6 then $7::date else due end,
       committed_at=case when status='superseded' and superseded_at <= (date_trunc('week',original_due)::timestamp at time zone $3)
         then $4 else committed_at end,
       status=case when status='superseded' then 'scheduled'::occurrence_status else status end,superseded_at=null
-      where id=$1`,[existing.id,prescription,c.timezone,now()]);
+      where id=$1`,[existing.id,prescription,c.timezone,now(),group.title,!!group.partner_session,group.due]);
   }else{
     await client.query(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,group_workout)
       values($1,$2,$3,$4,$4,$5,$6,$7)`,[c.id,athlete,group.title,group.due,prescription,now(),group.id]);
@@ -302,6 +389,7 @@ async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezo
 export async function setMeetupWorkout(c:ClubContext,input:z.infer<typeof groupWorkoutInput>){
   return transaction(async client=>{
     const group=await lockedMeetup(client,c,input.id);
+    if(group.partner_session)throw new Problem(400,"Edit this workout from its calendar entry.");
     if(group.host!==c.athlete)throw new Problem(403,"Only the host can change the attached workout.");
     if(group.due===todayFor(c))throw new Problem(400,"Change the attached workout before the meetup date.");
     group.workout=await groupPrescription(client,c,input.workout);
@@ -315,12 +403,16 @@ export async function setMeetupWorkout(c:ClubContext,input:z.infer<typeof groupW
 }
 export async function rsvp(c:ClubContext,id:string,attending:boolean) {
   return transaction(async client=>{
-    const group=await lockedMeetup(client,c,id);
+    const group=await lockedMeetup(client,c,id,true);
+    if(group.partner_session&&(attending||group.host===c.athlete||!(await client.query(
+      "select 1 from group_rsvps where group_workout=$1 and athlete=$2 and attending",[id,c.athlete])).rowCount))
+      throw new Problem(403,"Only a tagged partner can leave this workout.");
     const {rows:[athlete]}=await client.query<{units:string}>(`select a.units from athletes a join memberships m on m.athlete=a.id
       where m.club=$1 and a.id=$2 and m.status='active' for update of a`,[c.id,c.athlete]);
     if(!athlete)throw new Problem(403,"Club membership is no longer active.");
     await client.query(`insert into group_rsvps(group_workout,club,athlete,attending) values($1,$2,$3,$4)
       on conflict(group_workout,athlete) do update set attending=excluded.attending`,[id,c.id,c.athlete,attending]);
     await groupOccurrence(client,c,group,c.athlete,athlete.units,attending,false);
+    if(group.partner_session)await client.query("update occurrences set version=version+1 where group_workout=$1 and athlete=$2",[group.id,group.host]);
   });
 }

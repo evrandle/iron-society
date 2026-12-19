@@ -22,6 +22,66 @@ const workout=(caller:APIRequestContext,club:string,id:string)=>ok<FullWorkout&{
 async function newClub(caller:APIRequestContext){
   return (await ok<{id:string}>(caller.post("/api/create-club",{data:{name:`Test Club ${randomUUID().slice(0,8)}`,timezone:"America/Los_Angeles"}}))).id;
 }
+test("lifting partners can log separately, opt out, and receive unstarted edits",async({page,playwright,baseURL})=>{
+  await page.setViewportSize({width:360,height:800});
+  const owner=page.request;
+  const host=(await auth(owner,alex)).actor!;
+  const guest=await playwright.request.newContext({baseURL});
+  try{
+    const athlete=(await auth(guest,bea)).actor!;
+    const club=await newClub(owner);
+    const send=(name:string,data:object)=>mutation(owner,name,club,data);
+    const {path}=await ok<{path:string}>(send("invite",{}));
+    await ok(guest.post("/api/accept-invite",{data:{token:path.split("/").at(-1)}}));
+    const {today}=await state(owner,club);
+    const title="Training together";
+    const lift={name:"Bench press",kind:"strength",sets:1,reps:5,load:95,rest:60};
+    await page.goto(`/home/club/${club}`);
+    await page.getByRole("main").getByRole("link",{name:"Start workout",exact:true}).press("Enter");
+    await page.getByLabel("Workout name").fill(title);
+    const picker=page.getByRole("group",{name:"Lifting with"});
+    await picker.getByRole("checkbox",{name:athlete.name}).press("Space");
+    await expect(picker.getByRole("checkbox",{name:athlete.name})).toBeChecked();
+    await page.getByLabel("Fixed load (lb)").fill("95");
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.getByRole("button",{name:"Place on calendar",exact:true}).press("Enter");
+    const chip=page.locator(".mobile-agenda").getByRole("button",{name:title,exact:true});
+    await chip.press("Enter");
+    await page.getByRole("button",{name:"Edit workout and lifting partners"}).press("Enter");
+    await expect(picker.getByRole("checkbox",{name:athlete.name})).toBeChecked();
+    await page.getByLabel("Fixed load (lb)").fill("115");
+    await page.getByRole("button",{name:"Save planned workout"}).press("Enter");
+    const own=async(client:APIRequestContext)=>(await state(client,club)).occurrences.find(item=>item.mine&&item.title===title)!;
+    await expect.poll(async()=> (await own(guest))?.prescription?.exercises[0].load).toBe(115);
+    const planned=await own(owner), partner=await own(guest);
+    expect(partner).toMatchObject({partners:{id:planned.partners!.id,host:host.name,mine:false},due:today});
+    expect((await state(guest,club)).meetups.some(item=>item.id===planned.partners!.id)).toBe(false);
+    await ok(mutation(guest,"rsvp",club,{id:planned.partners!.id,attending:false}));
+    expect(await own(guest)).toBeUndefined();
+    await ok(send("placement-partners",{id:planned.id,version:(await own(owner)).version,partners:[athlete.id]}));
+    const open=(client:APIRequestContext,occurrence:string)=>ok<{id:string}>(mutation(client,"start",club,{occurrence,title,units:"imperial",operation:randomUUID()}));
+    const started=await open(guest,(await own(guest)).id);
+    await ok(send("placement-partners",{id:planned.id,version:(await own(owner)).version,partners:[],design:{name:title,exercises:[lift]}}));
+    expect((await own(guest)).started).toBe(started.id);
+    const startedOwner=await open(owner,planned.id);
+    async function finish(client:APIRequestContext,id:string,visibility:"private"|"club"){
+      const current=await workout(client,club,id);
+      const draft={...current.draft,rows:current.draft.rows.map(row=>({...row,done:true}))};
+      return {draft,...await ok<{version:number}>(mutation(client,"finish",club,{id,version:current.version,visibility,draft,operation:randomUUID()}))};
+    }
+    await finish(owner,startedOwner.id,"club");
+    const saved=await finish(guest,started.id,"private");
+    expect((await workout(owner,club,startedOwner.id)).group?.results.map(row=>row.name)).toEqual([host.name]);
+    expect((await state(owner,club)).activity.items[0].group?.results.map(row=>row.id)).toEqual([startedOwner.id]);
+    await ok(mutation(guest,"edit",club,{...saved,id:started.id,title,visibility:"club",operation:randomUUID()}));
+    expect((await workout(owner,club,startedOwner.id)).group?.results.map(row=>row.name)).toEqual([host.name,athlete.name]);
+    expect((await state(owner,club)).activity.items[0].group?.results.map(row=>row.id)).toEqual([startedOwner.id,started.id]);
+    const immediate=await ok<{id:string}>(send("start",{title:"Lift now",design:{name:"Lift now",exercises:[lift]},partners:[athlete.id],units:"imperial",operation:randomUUID(),deferStart:true}));
+    expect(await workout(owner,club,immediate.id)).toMatchObject({started_at:null,group:{title:"Lift now"}});
+    expect((await state(guest,club)).occurrences).toContainEqual(expect.objectContaining({mine:true,title:"Lift now",due:today}));
+    await ok(send("discard",{id:immediate.id}));
+  }finally{await guest.dispose();}
+});
 async function invite(caller:APIRequestContext,club:string){
   const result=await ok<{path:string,id:string}>(mutation(caller,"invite",club,{}));
   return {...result,token:result.path.split("/").at(-1)!};

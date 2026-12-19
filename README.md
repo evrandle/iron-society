@@ -67,6 +67,8 @@ On **Home → Start workout**, add strength and cardio exercises, set targets an
 
 Opening a workout lets you review and edit its sets before pressing **Start** to begin the elapsed timer. Until then, a personal workout on **Calendar** can still be rescheduled or removed. Previously published plan versions are copied to templates; their existing occurrences, dates and history are preserved.
 
+Use **Lifting with** in the workout designer or edit an unstarted calendar placement to tag club members. Each member gets a separately scaled workout and can remove it from their calendar before starting. The host can edit or move the unstarted copies; started and completed logs stay intact. Only shared results appear in the club feed.
+
 ### Group workouts
 
 On **Calendar → Group meetups**, schedule a meetup and attach a template. The host can change or remove the attachment before the meetup date. RSVP **Going** to add a personal session to your calendar; percentage-based loads and paces use your own training history. **Can’t go** removes an unstarted session, but does not delete workouts already started or saved. RSVPing again does not create a second session.

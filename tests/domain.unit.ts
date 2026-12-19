@@ -7,7 +7,7 @@ import { platesFor } from "../lib/plates";
 import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
 import { rankPoints,roundRobin,uniqueDistance } from "../lib/traditions";
 import { groupFeedRows,type FeedRow } from "../lib/group-sessions";
-import { placementInput } from "../lib/server/plans";
+import { placementInput,placementPartnersInput } from "../lib/server/plans";
 
 describe("workout placements",()=>{
   it("accepts a reusable template or a valid workout prescription for a calendar date",()=>{
@@ -16,6 +16,13 @@ describe("workout placements",()=>{
     const source={name:"Easy run",exercises:[{name:"Run",kind:"cardio",sets:1,reps:5,rest:0,seconds:600}]};
     expect(placementInput.parse({due,source})).toMatchObject({due,source});
     expect(placementInput.safeParse({due,source:{...source,exercises:[]}}).success).toBe(false);
+  });
+  it("validates lifting partner ids and the optional revised workout prescription",()=>{
+    const id="00000000-0000-4000-8000-000000000001", partner="00000000-0000-4000-8000-000000000002";
+    expect(placementPartnersInput.parse({id,version:1,partners:[partner]})).toEqual({id,version:1,partners:[partner]});
+    expect(placementPartnersInput.safeParse({id,version:1,partners:["not a member id"]}).success).toBe(false);
+    expect(placementPartnersInput.safeParse({id,version:1,partners:Array(51).fill(partner)}).success).toBe(false);
+    expect(placementPartnersInput.safeParse({id,version:1,partners:[],design:{name:"Lift",exercises:[]}}).success).toBe(false);
   });
 });
 
