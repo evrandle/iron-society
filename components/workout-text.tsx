@@ -17,9 +17,9 @@ export function WorkoutText({club,mode,workout,units,apply}:{club:string;mode:Te
   function confirm(){
     if(!review?.exercises.length)return;
     try{
-      apply(review.exercises);setReview(null);if(!review.issues.length)setText("");setError("");
+      apply(review.exercises);setReview(null);setText(review.unapplied.join("\n").slice(0,workoutTextLimit));setError("");
       const applied=planning?"Exercises applied to this design. Review before saving.":"Results applied to this workout. Review before finishing.";
-      setMessage(review.issues.length?applied+" Your original notes are still here. Edit them before converting again.":applied);
+      setMessage(review.unapplied.length?applied+" Only notes that weren’t applied are still in the box.":applied);
     }catch(e){setError((e as Error).message);}
   }
   return <fieldset className="form">

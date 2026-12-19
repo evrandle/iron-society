@@ -3,7 +3,7 @@ import { blankRow,completedSetError,exerciseUnits,maxWorkoutSets,slug,standards,
 
 export const workoutTextLimit=2000;
 export type TextMode="plan"|"log";
-export type TextResult={exercises:Exercise[];issues:string[]};
+export type TextResult={exercises:Exercise[];issues:string[];unapplied:string[]};
 type Movement={name:string;kind:Exercise["kind"]};
 export const textCatalog:Movement[]=[
   ...Object.values(standards).filter(item=>item.type==="load"||item.type==="reps").map(item=>({name:item.name,kind:"strength" as const})),
@@ -24,9 +24,9 @@ export const extractedText=z.strictObject({
   issues:z.array(z.string())
 });
 export type ExtractedText=z.infer<typeof extractedText>;
-export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["units"],prescribed:Movement[]=[]):TextResult{
-  const issues=data.issues.map(item=>item.trim().slice(0,240)).filter(Boolean).slice(0,24);
-  const exercises:Exercise[]=[];
+export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["units"],prescribed:Movement[]=[],text?:string):TextResult{
+  const issues=data.issues.map(source=>({source,message:"Could not read"}));
+  const exercises:{entry:Exercise;source:string}[]=[];
   for(const item of data.entries.slice(0,160)){
     let name=item.name.trim();
     const key=movementKey(name);
@@ -39,7 +39,7 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
       (strength&&(!reps.length||reps.some(n=>!Number.isInteger(n)||n<1||n>200)||
         (mode==="plan"?reps.length!==1:((reps.length>1&&reps.length!==count)||item.load===null))))||
       (!strength&&(item.distance===null&&item.seconds===null||mode==="log"&&(!item.distance||!item.seconds)))){
-      issues.push(`Check the missing or ambiguous details: ${item.source.slice(0,160)}`);continue;
+      issues.push({source:item.source,message:"Check the missing or ambiguous details"});continue;
     }
     const load=item.load===null?undefined:exerciseUnits({name,kind:item.kind,sets:1,reps:1,rest:0,load:item.load},
       item.loadUnit===null?units:item.loadUnit==="kg"?"metric":"imperial",units).load;
@@ -51,25 +51,29 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
     if((load!==undefined&&(load<0||load>2000))||(distance!==undefined&&(distance<0||distance>1000))||
       (base.seconds!==undefined&&(base.seconds<0||base.seconds>86400))||!Number.isInteger(base.rest)||base.rest<0||base.rest>3600||
       (base.pace?.length??0)>32){
-      issues.push(`Values outside the supported range: ${item.source.slice(0,160)}`);continue;
+      issues.push({source:item.source,message:"Values outside the supported range"});continue;
     }
-    if(mode==="log"&&reps.length>1)exercises.push(...reps.map(reps=>({...base,reps,sets:1})));
-    else exercises.push(base);
+    const entries=mode==="log"&&reps.length>1?reps.map(reps=>({...base,reps,sets:1})):[base];
+    exercises.push(...entries.map(entry=>({entry,source:item.source.trim()})));
   }
   const cap=mode==="plan"?24:maxWorkoutSets;
   let remaining=maxWorkoutSets;
   const preview:Exercise[]=[];
-  for(const entry of exercises.slice(0,cap)){
+  for(const {entry} of exercises.slice(0,cap)){
     if(!remaining)break;
     const sets=Math.min(entry.sets,remaining);
     preview.push(sets===entry.sets?entry:{...entry,sets});
     remaining-=sets;
   }
   const limited=data.entries.length>160||preview.length<exercises.length||
-    (preview.length>0&&preview.at(-1)!.sets!==exercises[preview.length-1].sets);
-  const visibleIssues=issues.slice(0,limited?29:30);
+    (preview.length>0&&preview.at(-1)!.sets!==exercises[preview.length-1].entry.sets);
+  const visibleIssues=issues.slice(0,limited?29:30).map(({source,message})=>source.trim()?`${message}: ${source.slice(0,160)}`:message);
   if(limited)visibleIssues.push("Some exercises or sets exceeded the workout limit and were not included.");
-  return {exercises:preview,issues:visibleIssues};
+  const applied=exercises.slice(0,preview.length).map(({source})=>source).filter(Boolean);
+  const rejected=[...issues.map(({source})=>source.trim()),...exercises.slice(preview.length).map(({source})=>source)];
+  const unapplied=[...new Set(rejected.filter(source=>source&&(text===undefined||text.includes(source))&&
+    !applied.some(fragment=>fragment.includes(source)||source.includes(fragment))))];
+  return {exercises:preview,issues:visibleIssues,unapplied};
 }
 
 export function applyTextResults(rows:SetRow[],entries:Exercise[],from:Draft["units"],to:Draft["units"]){

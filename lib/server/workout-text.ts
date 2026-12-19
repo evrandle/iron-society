@@ -22,10 +22,10 @@ export const workoutTextAvailable=()=>!!provider();
 
 export function fakeWorkoutText(text:string,mode:TextMode):ExtractedText{
   const entries:Entry[]=[],issues:string[]=[];
-  for(const source of text.replace(/[×✕]/g,"x").split(/\s*(?:[;\n]|,(?!\s*\d+\s*(?:[,;\n]|$)))\s*/).filter(Boolean)){
+  for(const source of text.split(/\s*(?:[;\n]|,(?!\s*\d+\s*(?:[,;\n]|$)))\s*/).filter(Boolean)){
     const base:Entry={source,name:"",kind:"strength",sets:null,reps:[],load:null,loadUnit:null,distance:null,distanceUnit:null,seconds:null,rest:null,pace:null};
     const rest=source.match(/\s+rest\s+(\d+)\s*(s|sec|min|m)$/i);
-    const entry=rest?source.slice(0,rest.index):source;
+    const entry=(rest?source.slice(0,rest.index):source).replace(/[×✕]/g,"x");
     if(rest)base.rest=Number(rest[1])*(/^(m|min)$/i.test(rest[2])?60:1);
     const plan=entry.match(/^(.+?)\s+(\d+)\s*x\s*(\d+)(?:\s*@\s*(\d+(?:\.\d+)?)\s*(kg|lb)?)?$/i);
     const log=entry.match(/^(.+?)\s+(\d+(?:\.\d+)?)\s*(kg|lb)?\s*x\s*(\d+(?:\s*,\s*\d+)*)(?:\s*x\s*(\d+))?$/i);
@@ -41,7 +41,7 @@ export function fakeWorkoutText(text:string,mode:TextMode):ExtractedText{
       const [,name,load,unit,reps,sets]=log;
       entries.push({...base,name,load:Number(load),loadUnit:(unit?.toLowerCase()??null) as Entry["loadUnit"],
         reps:reps.split(",").map(Number),sets:sets?Number(sets):null});
-    }else issues.push(`Could not read: ${source.slice(0,160)}`);
+    }else issues.push(source);
   }
   return {entries,issues};
 }
@@ -61,7 +61,7 @@ Use the catalog or prescribed name when clearly equivalent; keep explicit custom
 For issues, quote only exact fragments of the original notes that could not be applied. Do not list successfully applied fragments, explanations, or other text. Use [] when everything was applied. No invented numbers.
 For planning, load is optional and cardio can specify distance, duration, or both; do not flag missing optional fields.
 For logging, strength requires explicit load (0 for explicitly unweighted) and reps, and cardio requires distance and duration.
-For cardio use an empty reps array. Give a short source fragment for each entry, null for missing scalar values, and no extra fields.`,
+For cardio use an empty reps array. Quote the exact original source fragment for each entry, use null for missing scalar values, and include no extra fields.`,
       input:JSON.stringify({mode,catalog:textCatalog,prescribed,text}),
       text:{format:{type:"json_schema",name:"workout_notes",strict:true,schema:outputSchema}}})
   });
@@ -72,8 +72,7 @@ For cardio use an empty reps array. Give a short source fragment for each entry,
   const content=body.output.flatMap(item=>item.type==="message"?item.content??[]:[]).filter(item=>item.type==="output_text");
   if(content.length!==1||!content[0].text)throw new Error();
   const parsed=extractedText.parse(JSON.parse(content[0].text));
-  return {...parsed,issues:parsed.issues.map(issue=>issue.trim()).filter(issue=>issue&&text.includes(issue))
-    .map(issue=>`Could not read: ${issue}`)};
+  return {...parsed,issues:parsed.issues.map(issue=>issue.trim()).filter(issue=>issue&&text.includes(issue))};
 }
 
 export async function parseWorkoutText(input:z.infer<typeof textInput>,units:Draft["units"],prescribed:Movement[]=[],fetcher=fetch){
@@ -82,6 +81,6 @@ export async function parseWorkoutText(input:z.infer<typeof textInput>,units:Dra
   try{
     const result=mode==="fake"?extractedText.parse(fakeWorkoutText(input.text,input.mode)):
       await openAI(input.text,input.mode,units,prescribed,fetcher);
-    return mapWorkoutText(result,input.mode,units,prescribed);
+    return mapWorkoutText(result,input.mode,units,prescribed,input.text);
   }catch{throw new Problem(502,"Couldn't convert these workout notes. Try again or enter the workout manually.");}
 }
