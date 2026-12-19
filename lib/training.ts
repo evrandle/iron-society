@@ -6,6 +6,7 @@ export const sharing = z.enum(["club","private"]);
 export const uuid = z.uuid();
 export const date = z.iso.date();
 const maxSetLoad = 2000;
+export const maxWorkoutSets = 160;
 export const exercises = z.array(z.object({
   entryId: z.string().regex(/^[\da-f-]{36}(?::\d{1,2})?$/i).optional(),
   name: z.string().trim().min(1).max(100), kind: z.enum(["strength","cardio"]),
@@ -38,7 +39,7 @@ export const setRow = z.object({
   }
 });
 export const draft = z.object({
-  units, rows: z.array(setRow).max(160), restEnd: z.number().nullable().default(null),
+  units, rows: z.array(setRow).max(maxWorkoutSets), restEnd: z.number().nullable().default(null),
   pausedAt: z.number().nullable().default(null), pausedMs: z.number().min(0).default(0),
   note: z.string().max(4000).default("")
 });
@@ -120,6 +121,6 @@ export function blankRow(exercise: Exercise): SetRow {
     distance:exercise.distance??0, seconds:exercise.seconds??0, rest:exercise.rest,targetEffort:exercise.effort };
 }
 export function prepare(rows: Exercise[], mode: Draft["units"]): Draft {
-  return { units:mode, rows:rows.flatMap((row) => Array.from({length:row.sets},()=>blankRow(row))).slice(0,160),
+  return { units:mode, rows:rows.flatMap((row) => Array.from({length:row.sets},()=>blankRow(row))).slice(0,maxWorkoutSets),
     restEnd:null,pausedAt:null,pausedMs:0,note:"" };
 }

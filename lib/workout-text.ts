@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { blankRow,completedSetError,exerciseUnits,slug,standards,type Draft,type Exercise,type SetRow } from "./training";
+import { blankRow,completedSetError,exerciseUnits,maxWorkoutSets,slug,standards,type Draft,type Exercise,type SetRow } from "./training";
 
 export const workoutTextLimit=2000;
 export type TextMode="plan"|"log";
@@ -56,9 +56,20 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
     if(mode==="log"&&reps.length>1)exercises.push(...reps.map(reps=>({...base,reps,sets:1})));
     else exercises.push(base);
   }
-  const cap=mode==="plan"?24:160;
-  if(exercises.length>cap||data.entries.length>160)issues.push("Some entries exceeded the workout limit. Enter them separately.");
-  return {exercises:exercises.slice(0,cap),issues:issues.slice(0,30)};
+  const cap=mode==="plan"?24:maxWorkoutSets;
+  let remaining=maxWorkoutSets;
+  const preview:Exercise[]=[];
+  for(const entry of exercises.slice(0,cap)){
+    if(!remaining)break;
+    const sets=Math.min(entry.sets,remaining);
+    preview.push(sets===entry.sets?entry:{...entry,sets});
+    remaining-=sets;
+  }
+  const limited=data.entries.length>160||preview.length<exercises.length||
+    (preview.length>0&&preview.at(-1)!.sets!==exercises[preview.length-1].sets);
+  const visibleIssues=issues.slice(0,limited?29:30);
+  if(limited)visibleIssues.push("Some exercises or sets exceeded the workout limit and were not included.");
+  return {exercises:preview,issues:visibleIssues};
 }
 
 export function applyTextResults(rows:SetRow[],entries:Exercise[],from:Draft["units"],to:Draft["units"]){
@@ -76,6 +87,6 @@ export function applyTextResults(rows:SetRow[],entries:Exercise[],from:Draft["un
       else{matched.add(index);next[index]=row;}
     }
   }
-  if(next.length>160)throw new Error("This would exceed 160 sets. Convert fewer results at a time.");
+  if(next.length>maxWorkoutSets)throw new Error(`This would exceed ${maxWorkoutSets} sets. Convert fewer results at a time.`);
   return next;
 }

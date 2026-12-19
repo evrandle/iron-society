@@ -1,7 +1,7 @@
 import { afterEach,describe,expect,it,vi } from "vitest";
 import { fakeWorkoutText,parseWorkoutText,textInput,workoutTextAvailable } from "../lib/server/workout-text";
 import { applyTextResults,extractedText,mapWorkoutText } from "../lib/workout-text";
-import { blankRow } from "../lib/training";
+import { blankRow,maxWorkoutSets,prepare } from "../lib/training";
 
 afterEach(()=>vi.unstubAllEnvs());
 describe("workout notes",()=>{
@@ -45,6 +45,17 @@ describe("workout notes",()=>{
     expect(logged.map(({exercise,done})=>[exercise,done])).toEqual([
       ["推举",false],["深蹲 ２",true],["--",false],["卧推",true],["!!",true]
     ]);
+  });
+  it("previews only the sets that fit within a workout and flags omitted sets",()=>{
+    for(const mode of ["plan","log"] as const){
+      const notes=Array(7).fill(mode==="plan"?"bench 20x5 @185":"bench 185x5x20")
+        .concat(Array(2).fill(mode==="plan"?"rows 15x10":"rows 135x10x15")).join("; ");
+      const {exercises,issues}=mapWorkoutText(fakeWorkoutText(notes,mode),mode,"imperial");
+      expect(exercises.map(entry=>entry.sets)).toEqual([20,20,20,20,20,20,20,15,5]);
+      expect(issues).toContain("Some exercises or sets exceeded the workout limit and were not included.");
+      const rows=mode==="plan"?prepare(exercises,"imperial").rows:applyTextResults([],exercises,"imperial","imperial");
+      expect(rows).toHaveLength(maxWorkoutSets);
+    }
   });
   it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
     vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
