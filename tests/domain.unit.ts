@@ -1,13 +1,23 @@
 import { describe,expect,it } from "vitest";
 import { competitionRanks,estMax,fromGrams,fromMillimeters,goalProgress,intervalSeconds,roundLoad,toGrams,toMillimeters,weekBounds } from "../lib/domain";
-import { exerciseUnits,formatTrainingLoad,planLifts,previousPlanLoad,type Exercise,type SetRow } from "../lib/training";
+import { exerciseUnits,formatTrainingLoad,planLifts,prepare,previousPlanLoad,type Exercise,type SetRow } from "../lib/training";
 import { elapsedWorkoutSeconds,summarize } from "../lib/workout-math";
 import { autoMapping,parseCSV,parseWorkouts } from "../lib/csv";
 import { platesFor } from "../lib/plates";
 import { adherence,attribute,playerCard,seasonScore } from "../lib/competition";
 import { rankPoints,roundRobin,uniqueDistance } from "../lib/traditions";
 import { groupFeedRows,type FeedRow } from "../lib/group-sessions";
-import { placementInput } from "../lib/server/plans";
+import { placementInput,templateInput } from "../lib/server/plans";
+
+it("rejects inverted ranges in new designs and omits them from opened legacy prescriptions",()=>{
+  const row:Exercise={name:"Bench press",kind:"strength",sets:1,reps:10,repsMax:8,rest:120,instructions:"Pause at the chest."};
+  const design={name:"Bench",exercises:[row]};
+  expect(templateInput.safeParse({...design,visibility:"private"}).success).toBe(false);
+  expect(placementInput.safeParse({due:"2026-12-24",source:design}).success).toBe(false);
+  const [set]=prepare([row],"imperial").rows;
+  expect(set.targetReps).toBeUndefined();
+  expect(set).toMatchObject({reps:10,instructions:row.instructions});
+});
 
 describe("workout placements",()=>{
   it("accepts a reusable template or a valid workout prescription for a calendar date",()=>{

@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { blankRow,completedSetError,exerciseUnits,maxWorkoutSets,slug,standards,type Draft,type Exercise,type SetRow } from "./training";
+import { blankRow,completedSetError,exerciseUnits,maxWorkoutSets,slug,standards,strengthMovements,type Draft,type Exercise,type SetRow } from "./training";
 
 export const workoutTextLimit=2000;
 export type TextMode="plan"|"log";
 export type TextResult={exercises:Exercise[];issues:string[];unapplied:string[]};
 type Movement={name:string;kind:Exercise["kind"]};
 export const textCatalog:Movement[]=[
-  ...Object.values(standards).filter(item=>item.type==="load"||item.type==="reps").map(item=>({name:item.name,kind:"strength" as const})),
+  ...strengthMovements.map(name=>({name,kind:"strength" as const})),
   ...["Run",...Object.values(standards).filter(item=>item.type==="time").map(item=>item.name)].map(name=>({name,kind:"cardio" as const}))
 ];
 const aliases:Record<string,string>={bench:"Bench press",squat:"Back squat",ohp:"Strict overhead press","overhead-press":"Strict overhead press","pull-ups":"Strict pull-ups","push-ups":"Consecutive push-ups",running:"Run"};

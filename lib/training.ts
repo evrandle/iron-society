@@ -30,6 +30,8 @@ export const setRow = z.object({
   distance: z.number().min(0).max(1000).nullable(), seconds: z.number().min(0).max(86400).nullable(),
   rest: z.number().int().min(0).max(3600), effort: z.number().min(0).max(10).optional(),
   targetEffort: z.number().min(0).max(10).optional(),
+  targetReps: z.tuple([z.number().int().min(1).max(200),z.number().int().min(1).max(200)]).optional(),
+  instructions: z.string().max(1000).optional(),
   indoor: z.boolean().optional(), elevation: z.number().min(-10000).max(100000).optional(),
   averageHR: z.number().int().min(20).max(300).optional(), failed: z.number().min(0).max(200).optional()
 }).superRefine((row,ctx)=>{
@@ -103,6 +105,14 @@ export const standards = {
   "dead-hang": { name:"Dead hang", protocol:"strict-v1", type:"duration", direction:1 }
 } as const;
 export type Metric = keyof typeof standards;
+export const strengthMovements=[
+  ...Object.values(standards).filter(item=>item.type==="load"||item.type==="reps").map(item=>item.name),
+  "Back extension","Barbell hip thrust","Barbell row","Bulgarian split squat","Cable chest fly","Cable crunch",
+  "Cable face pull","Cable triceps pushdown","Chest-supported dumbbell row","Dumbbell curl","Dumbbell lateral raise",
+  "Dumbbell reverse lunge","Dumbbell shoulder press","Front squat","Hammer curl","Incline dumbbell press",
+  "Lat pulldown","Leg extension","Leg press","Lying leg curl","Overhead cable triceps extension","Romanian deadlift",
+  "Seated cable row","Seated calf raise","Seated leg curl","Standing calf raise"
+];
 export const metrics = z.enum(Object.keys(standards) as [Metric,...Metric[]]);
 export function benchmarkProtocols(metric:Metric) {
   const standard=standards[metric];
@@ -118,7 +128,9 @@ export function benchmarkProtocols(metric:Metric) {
 export function blankRow(exercise: Exercise): SetRow {
   return { id: crypto.randomUUID(), exercise:exercise.name, kind:exercise.kind, type:"work", done:false,
     reps: exercise.kind==="strength" ? exercise.reps : 0, load:exercise.load??0,
-    distance:exercise.distance??0, seconds:exercise.seconds??0, rest:exercise.rest,targetEffort:exercise.effort };
+    distance:exercise.distance??0, seconds:exercise.seconds??0, rest:exercise.rest,targetEffort:exercise.effort,
+    targetReps:exercise.kind==="strength"&&exercise.repsMax!==undefined&&exercise.repsMax>=exercise.reps?[exercise.reps,exercise.repsMax]:undefined,
+    instructions:exercise.instructions };
 }
 export function prepare(rows: Exercise[], mode: Draft["units"]): Draft {
   return { units:mode, rows:rows.flatMap((row) => Array.from({length:row.sets},()=>blankRow(row))).slice(0,maxWorkoutSets),
