@@ -101,7 +101,10 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
   const storageKey=club?`iron:workout-design:${profile.id}:${club}${close?`:library:${editorScope}`:""}`:undefined;
   function blankDraft():DesignDraft{
     const source=template??copy;
-    const rows=placement?.prescription?placement.prescription.exercises.map(row=>exerciseUnits(row,placement.prescription!.units,profile.units)):source?source.exercises.map(row=>exerciseUnits(row,source.input_units,profile.units)):
+    const rows=placement?.prescription?placement.prescription.exercises.map(row=>{
+      const exercise=exerciseUnits(row,placement.prescription!.units,profile.units);
+      return row.kind==="cardio"&&row.source?.startsWith("Measured mile · ")?{...exercise,seconds:undefined,source:undefined}:exercise;
+    }):source?source.exercises.map(row=>exerciseUnits(row,source.input_units,profile.units)):
       close?defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)):[{...newExercise("strength"),name:"Bench press"}];
     return {mode:initialMode,name:placement?.title??template?.name??(copy?`${copy.name.slice(0,93)} (copy)`:""),visibility:template?.visibility??"private",date:today,rows,units:profile.units,partners:placement?.partners?.members};
   }
@@ -150,7 +153,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
       const design={name,exercises:rows};
       const partners=d.getAll("partners");
       if(placement){
-        const original=placement.prescription?.exercises.map(row=>exerciseUnits(row,placement.prescription!.units,profile.units));
+        const original=blankDraft().rows;
         await action("placement-partners",{id:placement.id,version:placement.version,partners,design:name!==placement.title||JSON.stringify(original)!==JSON.stringify(rows)?design:undefined});
         close?.();
       }else if(button?.value==="place"){

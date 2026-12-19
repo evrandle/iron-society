@@ -66,6 +66,10 @@ export async function resolveDesign(client:PoolClient,c:ClubContext,input:z.infe
   return {source,name:source.name,exercises:await scaleExercises(client,c,source.exercises,source.units,mode,{})};
 }
 type PartnerSource={name:string;exercises:Exercise[];units:string};
+function placementDesign(row:Exercise):Exercise{
+  if(row.kind==="cardio"&&row.source?.startsWith("Measured mile · "))return {...row,seconds:undefined,source:undefined};
+  return row;
+}
 export async function insertPlacement(client:PoolClient,c:ClubContext,due:string,source:PartnerSource,rows:Exercise[],mode:string,partners:string[]){
   const {rows:[placed]}=await client.query<{id:string}>(`insert into occurrences(club,athlete,title,original_due,due,prescription,committed_at,flexible)
     values($1,$2,$3,$4,$4,$5,$6,true) returning id`,[c.id,c.athlete,source.name,due,JSON.stringify({units:mode,exercises:rows}),now()]);
@@ -335,7 +339,8 @@ export async function updatePlacementPartners(c:ClubContext,input:z.infer<typeof
       and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded' and w.started_at is not null) for update`,
     [input.id,c.id,c.athlete,todayFor(c)]);
     if(!row||row.version!==input.version)throw new Problem(409,"Only the current unstarted workout can be changed.");
-    const source=input.design?{...input.design,units:mode}:group?.workout??{name:row.title,...row.prescription};
+    const source:PartnerSource=input.design?{...input.design,units:mode,exercises:input.design.exercises.map(placementDesign)}:
+      group?.workout??{name:row.title,units:row.prescription.units,exercises:row.prescription.exercises.map(placementDesign)};
     if(input.design){
       const scaled=await scaleExercises(client,c,source.exercises,source.units,mode,{});
       await replaceUnstarted(client,input.id,source.name,scaled,mode==="metric"?"metric":"imperial");
