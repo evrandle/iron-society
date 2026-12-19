@@ -103,6 +103,14 @@ export const standards = {
   "dead-hang": { name:"Dead hang", protocol:"strict-v1", type:"duration", direction:1 }
 } as const;
 export type Metric = keyof typeof standards;
+export const strengthMovements=[
+  ...Object.values(standards).filter(item=>item.type==="load"||item.type==="reps").map(item=>item.name),
+  "Back extension","Barbell hip thrust","Barbell row","Bulgarian split squat","Cable chest fly","Cable crunch",
+  "Cable face pull","Cable triceps pushdown","Chest-supported dumbbell row","Dumbbell curl","Dumbbell lateral raise",
+  "Dumbbell reverse lunge","Dumbbell shoulder press","Front squat","Hammer curl","Incline dumbbell press",
+  "Lat pulldown","Leg extension","Leg press","Lying leg curl","Overhead cable triceps extension","Romanian deadlift",
+  "Seated cable row","Seated calf raise","Seated leg curl","Standing calf raise"
+];
 export const metrics = z.enum(Object.keys(standards) as [Metric,...Metric[]]);
 export function benchmarkProtocols(metric:Metric) {
   const standard=standards[metric];

@@ -4,12 +4,53 @@ import { join } from "node:path";
 import { DateTime } from "luxon";
 import pg from "pg";
 import type { Bootstrap,Dashboard,FullWorkout } from "../lib/view";
+import { exercises,strengthMovements } from "../lib/training";
 
 async function read<T>(response:Promise<APIResponse>):Promise<T>{
   const result=await response;
   expect(result.ok(),await result.text()).toBe(true);
   return await result.json() as T;
 }
+
+test("existing and new clubs have twelve editable starter lifting templates",async({page})=>{
+  const request=page.request;
+  await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const {clubs}=await read<Bootstrap>(request.get("/api/bootstrap"));
+  const existing=clubs.find(club=>club.name==="Foundry Athletics")!;
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Library ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const state=(id:string)=>read<Dashboard>(request.get(`/api/dashboard?club=${id}`));
+  expect((await state(existing.id)).templates.filter(row=>row.library_key)).toHaveLength(12);
+  const dashboard=await state(club);
+  expect(dashboard.templates).toHaveLength(12);
+  for(const template of dashboard.templates){
+    expect(template).toMatchObject({athlete:null,visibility:"club"});
+    expect(exercises.safeParse(template.exercises).success).toBe(true);
+    for(const row of template.exercises){
+      expect(strengthMovements).toContain(row.name);
+      expect(row.load).toBeUndefined();
+      expect(row.effort).toBeGreaterThanOrEqual(7);
+    }
+  }
+  await page.goto(`/home/club/${club}`);
+  await page.getByRole("link",{name:"Train",exact:true}).click();
+  await page.getByRole("button",{name:"Templates",exact:true}).click();
+  const push=page.locator("details").filter({hasText:"Push · Chest, Shoulders & Triceps"});
+  await push.locator("summary").click();
+  await expect(push.getByText(/Iron Society library/)).toBeVisible();
+  await push.getByRole("button",{name:"Edit",exact:true}).click();
+  const editor=page.locator(".editor-panel");
+  await editor.getByLabel("Template name").fill("Club push");
+  await editor.getByRole("button",{name:"Save template"}).click();
+  await expect(editor).toHaveCount(0);
+  const updated=page.locator("details").filter({hasText:"Club push"});
+  await updated.getByRole("button",{name:"Duplicate"}).click();
+  await editor.getByRole("button",{name:"Save template"}).click();
+  await expect(editor).toHaveCount(0);
+  expect((await state(club)).templates.filter(row=>row.name.startsWith("Club push"))).toEqual(expect.arrayContaining([
+    expect.objectContaining({name:"Club push",library_key:"push",version:2}),
+    expect.objectContaining({name:"Club push (copy)",library_key:null,visibility:"private"})
+  ]));
+});
 
 test("same-title previews stay bound to their placement and record the week of Start",async({page})=>{
   const request=page.request;
@@ -211,7 +252,7 @@ test("Home designer saves a template and places flexible workouts with safe cale
     await read(outsider.post("/api/demo-login",{data:{email:"bea@iron.example"}}));
     const {path}=await read<{path:string}>(post("invite",{}));
     await read(outsider.post("/api/accept-invite",{data:{token:path.split("/").at(-1)}}));
-    expect((await read<Dashboard>(outsider.get(endpoint("dashboard")))).templates).toMatchObject([{id:template.id}]);
+    expect((await read<Dashboard>(outsider.get(endpoint("dashboard")))).templates.filter(row=>!row.library_key)).toMatchObject([{id:template.id}]);
   }finally{await outsider.dispose();}
   await designer.getByLabel("Workout date").fill(tuesday);
   await designer.getByRole("button",{name:"Place on calendar"}).click();
