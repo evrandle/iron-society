@@ -59,6 +59,15 @@ test("existing and new clubs have twelve editable starter lifting templates",asy
   await expect(splitSquat.getByText("Target: 8–10 reps")).toBeVisible();
   await expect(splitSquat.getByText(cue)).toBeVisible();
   await expect(splitSquat.getByLabel("Reps",{exact:true})).toHaveValue("8");
+  const details=splitSquat.getByRole("button",{name:/Details for set/});
+  const setLabel=(await details.getAttribute("aria-label"))!;
+  await details.click();
+  await splitSquat.getByLabel("Exercise",{exact:true}).fill("Reverse lunge");
+  const substituted=page.locator(".set-row").filter({has:page.getByRole("button",{name:setLabel,exact:true})});
+  await expect(substituted.getByText("Reverse lunge",{exact:true})).toBeVisible();
+  await expect(substituted.getByText("Target: 8–10 reps")).toHaveCount(0);
+  await expect(substituted.getByText(cue)).toHaveCount(0);
+  await expect(splitSquat.getByText(cue)).toBeVisible();
 });
 
 test("the template library does not hide saved member templates",async({request})=>{
