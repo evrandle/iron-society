@@ -23,10 +23,12 @@ async function newClub(caller:APIRequestContext){
   return (await ok<{id:string}>(caller.post("/api/create-club",{data:{name:`Test Club ${randomUUID().slice(0,8)}`,timezone:"America/Los_Angeles"}}))).id;
 }
 test("lifting partners can log separately, opt out, and receive unstarted edits",async({page,playwright,baseURL})=>{
+  const extraHTTPHeaders={"X-Forwarded-For":"192.0.2.17"};
+  await page.context().setExtraHTTPHeaders(extraHTTPHeaders);
   await page.setViewportSize({width:360,height:800});
   const owner=page.request;
   const host=(await auth(owner,alex)).actor!;
-  const guest=await playwright.request.newContext({baseURL});
+  const guest=await playwright.request.newContext({baseURL,extraHTTPHeaders});
   try{
     const athlete=(await auth(guest,bea)).actor!;
     const club=await newClub(owner);
