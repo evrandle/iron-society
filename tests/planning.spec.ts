@@ -61,6 +61,17 @@ test("existing and new clubs have twelve editable starter lifting templates",asy
   await expect(splitSquat.getByLabel("Reps",{exact:true})).toHaveValue("8");
 });
 
+test("the template library does not hide saved member templates",async({request})=>{
+  await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:`Template count ${randomUUID().slice(0,8)}`,timezone:"UTC"}}));
+  const prescription=[{name:"Bench press",kind:"strength",sets:1,reps:5,rest:90}];
+  const names=Array.from({length:61},(_,i)=>`Personal template ${i+1}`);
+  for(const name of names)await read(request.post(`/api/template?club=${club}`,{data:{name,exercises:prescription,visibility:"private"}}));
+  const {templates}=await read<Dashboard>(request.get(`/api/dashboard?club=${club}`));
+  expect(templates.filter(row=>row.library_key)).toHaveLength(12);
+  expect(templates.filter(row=>!row.library_key).map(row=>row.name).sort()).toEqual(names.sort());
+});
+
 test("same-title previews stay bound to their placement and record the week of Start",async({page})=>{
   const request=page.request;
   await read(request.post("/api/demo-login",{data:{email:"alex@iron.example"}}));
