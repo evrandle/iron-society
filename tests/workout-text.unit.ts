@@ -59,11 +59,14 @@ describe("workout notes",()=>{
   });
   it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
     vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
-    const input={mode:"plan" as const,text:"bench 5x5 @185"};
+    const input={mode:"plan" as const,text:"bench 5x5 @185; ambiguous lift"};
     const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({status:"completed",output:[
-      {type:"message",content:[{type:"output_text",text:JSON.stringify(fakeWorkoutText(input.text,input.mode))}]}
+      {type:"message",content:[{type:"output_text",text:JSON.stringify({...fakeWorkoutText(input.text,input.mode),
+        issues:["ambiguous lift","Interpreted the load as pounds.","}]}]}]"]})}]}
     ]}));
-    expect((await parseWorkoutText(input,"imperial",[],fetcher)).exercises[0]).toMatchObject({name:"Bench press",load:185});
+    const result=await parseWorkoutText(input,"imperial",[],fetcher);
+    expect(result.exercises[0]).toMatchObject({name:"Bench press",load:185});
+    expect(result.issues).toEqual(["Could not read: ambiguous lift"]);
     const [url,request]=fetcher.mock.calls[0];
     expect(url).toBe("https://api.openai.com/v1/responses");
     expect(JSON.parse(request!.body as string)).toMatchObject({model:"gpt-5.4-mini",store:false,text:{format:{strict:true,type:"json_schema"}}});

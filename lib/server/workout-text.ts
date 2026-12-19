@@ -58,7 +58,7 @@ Use one entry per exercise and weight group with a single reps value for uniform
 Preserve explicit units, use null for unspecified units (athlete prefers ${units}), convert durations and rest to seconds.
 Attach explicit rest to the preceding exercise even when separated by a comma. Preserve explicit cardio pace descriptions such as easy or steady in pace.
 Use the catalog or prescribed name when clearly equivalent; keep explicit custom movements without flagging them. Never guess between similarly named movements.
-Separate uncertain or unsupported fragments into human-readable issues and do not include them in entries. No invented numbers.
+For issues, quote only exact fragments of the original notes that could not be applied. Do not list successfully applied fragments, explanations, or other text. Use [] when everything was applied. No invented numbers.
 For planning, load is optional and cardio can specify distance, duration, or both; do not flag missing optional fields.
 For logging, strength requires explicit load (0 for explicitly unweighted) and reps, and cardio requires distance and duration.
 For cardio use an empty reps array. Give a short source fragment for each entry, null for missing scalar values, and no extra fields.`,
@@ -71,7 +71,9 @@ For cardio use an empty reps array. Give a short source fragment for each entry,
   }))}).parse(await result.json());
   const content=body.output.flatMap(item=>item.type==="message"?item.content??[]:[]).filter(item=>item.type==="output_text");
   if(content.length!==1||!content[0].text)throw new Error();
-  return extractedText.parse(JSON.parse(content[0].text));
+  const parsed=extractedText.parse(JSON.parse(content[0].text));
+  return {...parsed,issues:parsed.issues.map(issue=>issue.trim()).filter(issue=>issue&&text.includes(issue))
+    .map(issue=>`Could not read: ${issue}`)};
 }
 
 export async function parseWorkoutText(input:z.infer<typeof textInput>,units:Draft["units"],prescribed:Movement[]=[],fetcher=fetch){
