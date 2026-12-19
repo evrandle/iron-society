@@ -20,6 +20,7 @@ test("plan and log with plain text, keyboard review and confirmation at 360px",a
   await expect(conversion).toContainText("Run");
   await expect(page.getByLabel("Movement")).toHaveCount(1);
   await conversion.getByRole("button",{name:"Replace exercises with preview"}).press("Enter");
+  await expect(page.getByLabel("Workout plan notes")).toHaveValue("bench 2x5 @185, rows 3x10, 2 mi easy run; unclear");
   await expect(page.getByLabel("Movement")).toHaveCount(3);
   await expect(page.getByLabel("Fixed load (lb)").first()).toHaveValue("185");
   await expect(page.getByLabel("Distance (mi)")).toHaveValue("2");
@@ -38,6 +39,7 @@ test("plan and log with plain text, keyboard review and confirmation at 360px",a
     expect((await load()).draft.rows.some(row=>row.done)).toBe(false);
     await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toHaveCount(0);
     await conversion.getByRole("button",{name:"Apply results to workout"}).press("Enter");
+    await expect(page.getByLabel("Workout result notes")).toHaveValue("bench 185x5,4; deadlift 205x3; 2 mi easy run");
     await expect(page.getByRole("button",{name:"Uncheck set 1",exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await expect.poll(async()=>(await load()).draft.rows.filter(row=>row.done).map(row=>[row.exercise,row.reps]))
