@@ -21,20 +21,23 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
   const [visibility,setVisibility]=useState<Profile["sharing"]>(initial?.pending?.visibility??profile.sharing),[expanded,setExpanded]=useState("");
   const current=useRef<LocalWorkout|null>(initial??null),saving=useRef(false),localWrite=useRef(0),loadRequest=useRef(0);
   const track=useCallback((next:LocalWorkout|null)=>{current.current=next;setModel(next);},[]);
+  const [group,setGroup]=useState<FullWorkout["group"]>();
   const persist=useCallback(async(next:LocalWorkout)=>{
     const write=++localWrite.current;
     track(next);setSavingLocally(true);
-    try{await local("put",id,next);}catch{setError("Local draft storage is unavailable. Keep this tab open and reconnect before finishing.");}
+    try{await local("put",id,{...next,workout:{...next.workout,group:undefined}});}catch{setError("Local draft storage is unavailable. Keep this tab open and reconnect before finishing.");}
     finally{if(write===localWrite.current)setSavingLocally(false);}
   },[id,track]);
   const load=useCallback(async()=>{
     const request=++loadRequest.current,previous=current.current;
     const superseded=()=>request!==loadRequest.current||current.current!==previous;
     setError("");setDenied(false);
+    setGroup(undefined);
     const stored=await local<LocalWorkout>("get",id).catch(()=>undefined);
     try {
       const workout=await api<FullWorkout>("workout",club.id,undefined,{id});
       if(superseded())return;
+      setGroup(workout.group);
       setTitle(workout.title);setDate(workout.local_date);setVisibility(workout.status==="active"?profile.sharing:workout.visibility);
       const ownStored=stored?.profile.id===profile.id&&stored.club.id===club.id?stored:null;
       if(ownStored?.dirty) {
@@ -205,8 +208,8 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
   return <div className="workout">
     <Link href="/train" className="text-link back"><Icon name="left" size={16}/> Back to Train</Link>
     <Header kicker={active?startedAt?"WORKOUT IN PROGRESS":"WORKOUT DRAFT":editing?"CORRECT A RESULT":"WORKOUT COMPLETE"} title={workout.title} description={dayLabel(workout.local_date,"cccc, LLLL d")} action={<span className={offline?"tag demo":"tag"}><i/>{offline?"OFFLINE":pending?"FINISH QUEUED":busy?"SYNCING":model.dirty&&active?"SAVED LOCALLY":active?"DRAFT SYNCED":workout.visibility==="club"?"CLUB-VISIBLE":"PRIVATE"}</span>}/>
-    {workout.group&&<section className="card card-pad"><h2>Lifting together</h2><p>{workout.group.title}</p>
-      {workout.group.results.length>0?<ul>{workout.group.results.map((result,i)=><li key={i}>{result.name} · {formatNumber(fromGrams(Number(result.volume),details.units),1)} {unit} work volume{Number(result.distance)>0&&` · ${formatNumber(fromMillimeters(Number(result.distance),details.units),2)} ${unitD}`}</li>)}</ul>:<p>No visible results yet.</p>}</section>}
+    {!offline&&group&&<section className="card card-pad"><h2>Lifting together</h2><p>{group.title}</p>
+      {group.results.length>0?<ul>{group.results.map((result,i)=><li key={i}>{result.name} · {formatNumber(fromGrams(Number(result.volume),details.units),1)} {unit} work volume{Number(result.distance)>0&&` · ${formatNumber(fromMillimeters(Number(result.distance),details.units),2)} ${unitD}`}</li>)}</ul>:<p>No visible results yet.</p>}</section>}
     {error&&<p role="alert" className="error">{error}</p>}
     {conflict&&<section className="card card-pad"><h2>Draft conflict</h2><p>Another device saved version {conflict.version}. Your version is still stored on this device.{conflict.status==="completed"&&" The correction keeps the completed workout’s private note."}</p><div className="actions"><button className="button" onClick={useServerVersion}>Use server version</button><button className="button button-primary" onClick={()=>{setConflict(null);setError("");if(conflict.status==="active")void persist({...model,workout:conflict,dirty:true});else{track({...model,workout:conflict,draft:{...model.draft,note:conflict.draft.note},pending:undefined});setTitle(conflict.title);setDate(conflict.local_date);setVisibility(conflict.visibility);setEditing(true);}}}>{conflict.status==="active"?"Keep my draft":"Review local sets as a correction"}</button></div></section>}
     {pending&&!conflict&&<section className="card card-pad"><h2>Finish queued</h2><p>Your workout is saved on this device. Return online to finish automatically or retry manually.</p>{!offline&&<button className="button" onClick={()=>void complete()} disabled={busy}>Retry Finish</button>}</section>}
