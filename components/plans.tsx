@@ -5,11 +5,12 @@ import { defaultExercises,exerciseUnits,formatTrainingLoad,personalLoadInUnits,p
 import type { Action,Dashboard,Plan,Profile,Template,WorkoutHistory } from "@/lib/view";
 import { dayLabel,Empty,Form,Header,Icon,Link,useRevealHeading,value } from "./common";
 import CsvImport from "./csv-import";
+import { WorkoutText } from "./workout-text";
 
-type Props={data:Dashboard;club:string;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>;onPlaced:(date:string)=>void};
+type Props={data:Dashboard;club:string;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>;onPlaced:(date:string)=>void;workoutText?:boolean};
 const weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const newExercise=(kind:Exercise["kind"]):Exercise=>({name:"",kind,sets:kind==="cardio"?1:3,reps:5,rest:120});
-export function Train({data,club,profile,action,start,onPlaced,initialTab="planned"}:Props&{initialTab?:string}){
+export function Train({data,club,profile,action,start,onPlaced,workoutText,initialTab="planned"}:Props&{initialTab?:string}){
   const [tab,setTab]=useState(initialTab),[form,setForm]=useState<{template?:Template;copy?:Template}|null>(null);
   const [error,setError]=useState("");
   const [importVersion,setImportVersion]=useState(0);
@@ -54,7 +55,7 @@ export function Train({data,club,profile,action,start,onPlaced,initialTab="plann
       </details>):<Empty>No saved templates yet.</Empty>}</section>}
     {tab==="history"&&<History key={`${data.historyNext}:${importVersion}`} club={club} latest={{items:data.history,next:data.historyNext}}/>}
     {tab==="history"&&<CsvImport action={action} onImported={()=>setImportVersion(n=>n+1)}/>}
-    {form&&<WorkoutDesigner key={form.template?`edit:${form.template.id}`:form.copy?`copy:${form.copy.id}`:"new"} {...form} club={club} close={()=>setForm(null)} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced}/>}
+    {form&&<WorkoutDesigner key={form.template?`edit:${form.template.id}`:form.copy?`copy:${form.copy.id}`:"new"} {...form} club={club} close={()=>setForm(null)} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced} workoutText={workoutText}/>}
     {error&&<p role="alert" className="error">{error}</p>}
   </>;
 }
@@ -93,7 +94,7 @@ function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits
 }
 type DesignMode={kind:"new"}|{kind:"edit";id:string;version:number}|{kind:"duplicate";sourceId:string};
 type DesignDraft={mode:DesignMode;name:string;visibility:string;date:string;rows:Exercise[];units:Profile["units"]};
-export function WorkoutDesigner({club,template,copy,close,today,profile,action,start,onPlaced}:Pick<Props,"profile"|"action"|"start"|"onPlaced">&{club?:string;template?:Template;copy?:Template;close?:()=>void;today:string}){
+export function WorkoutDesigner({club,template,copy,close,today,profile,action,start,onPlaced,workoutText}:Pick<Props,"profile"|"action"|"start"|"onPlaced"|"workoutText">&{club?:string;template?:Template;copy?:Template;close?:()=>void;today:string}){
   const initialMode:DesignMode=template?{kind:"edit",id:template.id,version:template.version}:copy?{kind:"duplicate",sourceId:copy.id}:{kind:"new"};
   const editorScope=template?`edit:${template.id}`:copy?`duplicate:${copy.id}`:"new";
   const storageKey=club?`iron:workout-design:${profile.id}:${club}${close?`:library:${editorScope}`:""}`:undefined;
@@ -171,6 +172,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     }finally{setBusy(false);}
   }
   return <section className="card card-pad editor-panel"><div className="section-line"><h2 ref={heading} tabIndex={-1}>{title}</h2>{close?<button className="icon-button" aria-label="Close editor" onClick={close}><Icon name="close"/></button>:<Link className="button" href="/train/templates">Browse templates</Link>}</div>
+    {club&&workoutText&&<WorkoutText club={club} mode="plan" units={profile.units} apply={setRows}/>}
     <form className="form" onSubmit={submit}>
     <label>{close?"Template name":"Workout name"}<input name="name" required maxLength={100} value={draft.name} onChange={e=>updateDraft({name:e.target.value})}/></label>
     <label>Template visibility<select name="visibility" value={draft.visibility} onChange={e=>updateDraft({visibility:e.target.value})}><option value="private">Only me</option><option value="club">Share with club</option></select></label>
