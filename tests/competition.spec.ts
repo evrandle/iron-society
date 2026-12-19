@@ -61,6 +61,16 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     await db.query("update seasons set starts_on=$2 where id=$1",[id,thisWeek]);
     await db.query("update season_entries set weeks=array[$2::date] where season=$1",[id,thisWeek]);
     const swap={title:"Updated committed prescription",start:thisWeek,weeks:1,weekdays:[DateTime.fromISO(today).weekday],exercises};
+    const tag=async(name:string)=>{
+      await read(post(owner,"place-workout",{due:today,source:{name,exercises},partners:[athlete]}));
+      const item=(await read<Dashboard>(member.get(`/api/dashboard?club=${club}`))).occurrences.find(o=>o.mine&&o.title===name)!;
+      await db.query("update occurrences set committed_at=$2 where id=$1",[item.id,monday.minus({days:1}).toJSDate()]);
+      return item;
+    };
+    const declined=await tag("Unrequested workout");
+    expect((await view()).board[0].attendance).toEqual({completed:0,eligible:0,percent:null});
+    await read(post(member,"rsvp",{id:declined.partners!.id,attending:false}));
+    expect((await view()).board[0].attendance).toEqual({completed:0,eligible:0,percent:null});
     const originalWeekday=Math.min(swap.weekdays[0]+1,7);
     const moved=originalWeekday!==swap.weekdays[0];
     const {id:v1}=await read<{id:string}>(post(owner,"publish",{...swap,weekdays:[originalWeekday]}));
@@ -75,6 +85,9 @@ test("M2.1: committed-session adherence, provisional cards, locked rules and fin
     expect(schedule.occurrences.filter(o=>o.mine).map(o=>o.due)).toEqual([today]);
     await finish(today,updated.id);
     expect((await view()).board[0].attendance).toEqual({completed:1,eligible:1,percent:100});
+    const accepted=await tag("Shared workout completed");
+    await finish(today,accepted.id);
+    expect((await view()).board[0].attendance).toEqual({completed:2,eligible:2,percent:100});
 
     // Move the enrolled fixture to a past season without waiting twelve real weeks.
     await db.query("update seasons set starts_on=$2,ends_on=$3,rules=jsonb_set(rules,'{events,0,due}',to_jsonb($4::text)) where id=$1",[id,first,end,first]);
