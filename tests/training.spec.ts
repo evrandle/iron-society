@@ -47,6 +47,10 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
     await page.getByRole("button",{name:"Place on calendar",exact:true}).press("Enter");
     const chip=page.locator(".mobile-agenda").getByRole("button",{name:title,exact:true});
     await chip.press("Enter");
+    const preview=async(client:APIRequestContext,occurrence:string)=>ok<{id:string}>(mutation(client,"start",club,{occurrence,title,units:"imperial",operation:randomUUID(),deferStart:true}));
+    const scheduled=async(client:APIRequestContext)=>(await state(client,club)).occurrences.find(item=>item.mine&&item.title===title)!;
+    const hostDraft=await preview(owner,(await scheduled(owner)).id);
+    const guestDraft=await preview(guest,(await scheduled(guest)).id);
     await page.getByRole("button",{name:"Edit workout and lifting partners"}).press("Enter");
     await expect(picker.getByRole("checkbox",{name:athlete.name})).toBeChecked();
     await page.getByLabel("Fixed load (lb)").fill("115");
@@ -54,12 +58,21 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
     const own=async(client:APIRequestContext)=>(await state(client,club)).occurrences.find(item=>item.mine&&item.title===title)!;
     await expect.poll(async()=> (await own(guest))?.prescription?.exercises[0].load).toBe(115);
     const planned=await own(owner), partner=await own(guest);
+    for(const [client,opened,item] of [[owner,hostDraft,planned],[guest,guestDraft,partner]] as const){
+      const refreshed=await workout(client,club,opened.id);
+      expect(refreshed).toMatchObject({occurrence:item.id,started_at:null,draft:{rows:[expect.objectContaining({load:115})]}});
+    }
     expect(partner).toMatchObject({partners:{id:planned.partners!.id,host:host.name,mine:false},due:today});
     expect((await state(guest,club)).meetups.some(item=>item.id===planned.partners!.id)).toBe(false);
     await ok(mutation(guest,"rsvp",club,{id:planned.partners!.id,attending:false}));
     expect(await own(guest)).toBeUndefined();
     await ok(send("placement-partners",{id:planned.id,version:(await own(owner)).version,partners:[athlete.id]}));
-    const open=(client:APIRequestContext,occurrence:string)=>ok<{id:string}>(mutation(client,"start",club,{occurrence,title,units:"imperial",operation:randomUUID()}));
+    const open=async(client:APIRequestContext,occurrence:string)=>{
+      const opened=await preview(client,occurrence);
+      const current=await workout(client,club,opened.id);
+      await ok(mutation(client,"draft",club,{id:opened.id,version:current.version,draft:current.draft,startedAt:new Date().toISOString()}));
+      return opened;
+    };
     const started=await open(guest,(await own(guest)).id);
     await ok(send("placement-partners",{id:planned.id,version:(await own(owner)).version,partners:[],design:{name:title,exercises:[lift]}}));
     expect((await own(guest)).started).toBe(started.id);

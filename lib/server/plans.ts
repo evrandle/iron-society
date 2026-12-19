@@ -2,7 +2,7 @@ import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { datesForPlan, fromGrams, intervalSeconds, localDate, roundLoad, toGrams, toMillimeters } from "../domain";
-import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, previousPlanLoad, sharing, slug, uuid, type Exercise } from "../training";
+import { date, exercises, exerciseUnits, liftMetric, personalLoadInUnits, planLifts, prepare, previousPlanLoad, sharing, slug, uuid, type Draft,type Exercise } from "../training";
 import { db, now, Problem, transaction } from "./db";
 import type { ClubContext } from "./membership";
 
@@ -228,6 +228,12 @@ export async function moveOccurrence(c:ClubContext,input:z.infer<typeof moveInpu
 async function detachUnstarted(client:PoolClient,occurrence:string){
   await client.query("update workouts set occurrence=null where occurrence=$1 and status='active' and started_at is null",[occurrence]);
 }
+async function replaceUnstarted(client:PoolClient,occurrence:string,title:string,rows:Exercise[],mode:Draft["units"]){
+  await client.query(`update workouts set title=$2,draft=$3,version=version+1
+    where occurrence=$1 and status='active' and started_at is null
+    and not exists(select 1 from jsonb_array_elements(draft->'rows') row where row->>'done'='true')`,
+  [occurrence,title,JSON.stringify(prepare(rows,mode))]);
+}
 export async function removePlacement(c:ClubContext,id:string,version:number){
   return transaction(async client=>{
     const partner=await lockPartnerPlacement(client,c,id);
@@ -332,7 +338,7 @@ export async function updatePlacementPartners(c:ClubContext,input:z.infer<typeof
     const source=input.design?{...input.design,units:mode}:group?.workout??{name:row.title,...row.prescription};
     if(input.design){
       const scaled=await scaleExercises(client,c,source.exercises,source.units,mode,{});
-      await detachUnstarted(client,input.id);
+      await replaceUnstarted(client,input.id,source.name,scaled,mode==="metric"?"metric":"imperial");
       await client.query("update occurrences set title=$2,prescription=$3 where id=$1",[input.id,source.name,JSON.stringify({units:mode,exercises:scaled})]);
     }
     await syncPartners(client,c,input.id,row.due,source,input.partners,group?.id,!!input.design);
@@ -372,9 +378,11 @@ async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezo
   const source=group.workout;
   const overrides=source.kind==="plan"?(await client.query<{load_overrides_g:Record<string,number>}>(
     "select load_overrides_g from enrollments where club=$1 and athlete=$2 and plan_version=$3",[c.id,athlete,source.id])).rows[0]?.load_overrides_g:{};
-  const prescription=JSON.stringify({units:mode,exercises:await scaleExercises(client,{id:c.id,athlete},source.exercises,source.units,mode,overrides??{})});
+  const rows=await scaleExercises(client,{id:c.id,athlete},source.exercises,source.units,mode,overrides??{});
+  const prescription=JSON.stringify({units:mode,exercises:rows});
   if(existing){
-    await detachUnstarted(client,existing.id);
+    if(group.partner_session)await replaceUnstarted(client,existing.id,group.title,rows,mode==="metric"?"metric":"imperial");
+    else await detachUnstarted(client,existing.id);
     await client.query(`update occurrences set prescription=$2,version=version+1,
       title=case when $6 then $5 else title end,due=case when $6 then $7::date else due end,
       committed_at=case when status='superseded' and superseded_at <= (date_trunc('week',original_due)::timestamp at time zone $3)
