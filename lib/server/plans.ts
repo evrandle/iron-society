@@ -385,7 +385,8 @@ async function groupOccurrence(client:PoolClient,c:Pick<ClubContext,"id"|"timezo
     else await detachUnstarted(client,existing.id);
     await client.query(`update occurrences set prescription=$2,version=version+1,
       title=case when $6 then $5 else title end,due=case when $6 then $7::date else due end,
-      committed_at=case when status='superseded' and superseded_at <= (date_trunc('week',original_due)::timestamp at time zone $3)
+      original_due=case when $6 and status='superseded' then $7::date else original_due end,
+      committed_at=case when status='superseded' and ($6 or superseded_at <= (date_trunc('week',original_due)::timestamp at time zone $3))
         then $4 else committed_at end,
       status=case when status='superseded' then 'scheduled'::occurrence_status else status end,superseded_at=null
       where id=$1`,[existing.id,prescription,c.timezone,now(),group.title,!!group.partner_session,group.due]);
