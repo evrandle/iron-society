@@ -50,6 +50,15 @@ test("existing and new clubs have twelve editable starter lifting templates",asy
     expect.objectContaining({name:"Club push",library_key:"push",version:2}),
     expect.objectContaining({name:"Club push (copy)",library_key:null,visibility:"private"})
   ]));
+  const lower=page.locator("details").filter({hasText:"Lower A · Squat & Single-Leg"});
+  await lower.locator("summary").click();
+  const cue="Reps per leg; rest after both sides.";
+  await expect(lower.getByText(`Bulgarian split squat · 3 × 8–10 · ${cue}`)).toBeVisible();
+  await lower.getByRole("button",{name:"Start now"}).click();
+  const splitSquat=page.locator(".set-row").filter({has:page.getByText("Bulgarian split squat",{exact:true})});
+  await expect(splitSquat.getByText("Target: 8–10 reps")).toBeVisible();
+  await expect(splitSquat.getByText(cue)).toBeVisible();
+  await expect(splitSquat.getByLabel("Reps",{exact:true})).toHaveValue("8");
 });
 
 test("same-title previews stay bound to their placement and record the week of Start",async({page})=>{

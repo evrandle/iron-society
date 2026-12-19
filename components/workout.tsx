@@ -223,9 +223,13 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
     {editing&&<section className="card card-pad form-grid"><label>Workout title<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Workout date<input type="date" value={date} max={today} onChange={e=>setDate(e.target.value)}/></label></section>}
     <section className="card card-pad sets"><div className="section-line"><div><span className="eyebrow">{active?"THE WORKING SETS":"SESSION LOG"}</span><h2>{setsHeading}</h2></div><span className="tag">{unit.toUpperCase()} / {unitD.toUpperCase()}</span></div>
       {details.rows.length===0&&<Empty>Add a lift or cardio segment to start logging.</Empty>}
-      {details.rows.map((row,index)=>{const previous=latest[row.exercise];
+      {details.rows.map((row,index)=>{const previous=latest[row.exercise], previousRow=details.rows[index-1];
+        const newExercise=row.exercise!==previousRow?.exercise;
+        const showPrescription=active&&(newExercise||row.targetReps?.join()!==previousRow?.targetReps?.join()||row.instructions!==previousRow?.instructions);
         return <div key={row.id} className={`set-row ${row.done?"set-done":""}`}>
-          {(index===0||row.exercise!==details.rows[index-1].exercise)&&<p className="set-exercise"><b>{row.exercise}</b> {previous&&<span>Last: {formatNumber(fromGrams(toGrams(previous.load,previous.units),details.units),1)} {unit} × {previous.reps}</span>}</p>}
+          {newExercise&&<p className="set-exercise"><b>{row.exercise}</b> {previous&&<span>Last: {formatNumber(fromGrams(toGrams(previous.load,previous.units),details.units),1)} {unit} × {previous.reps}</span>}</p>}
+          {showPrescription&&row.targetReps&&<p className="meta">Target: {row.targetReps.join("–")} reps</p>}
+          {showPrescription&&row.instructions&&<p className="meta">{row.instructions}</p>}
           <div className="set-line">
             <button className="icon-button set-details" aria-label={`Details for set ${index+1}`} onClick={()=>setExpanded(expanded===row.id?"":row.id)}>{index+1}</button>
             {canEdit?<>{row.kind==="strength"?<><NumberField label={`Load (${unit})`} value={row.load??NaN} step={0.01} max={2000} onChange={load=>rowPatch(row.id,{load})}/><NumberField label="Reps" value={row.reps??NaN} max={200} onChange={reps=>rowPatch(row.id,{reps})}/></>:
