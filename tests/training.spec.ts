@@ -48,13 +48,22 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await page.getByRole("button",{name:"Place on calendar",exact:true}).press("Enter");
     const chip=page.locator(".mobile-agenda").getByRole("button",{name:title,exact:true});
+    await expect(chip).toBeVisible();
+    const scheduled=async(client:APIRequestContext)=>(await state(client,club)).occurrences.find(item=>item.mine&&item.title===title)!;
+    const hostPlacement=await scheduled(owner);
+    const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+    await db.connect();
+    try{
+      await db.query("update occurrences set prescription=jsonb_set(prescription,'{exercises,0,repsMax}','1') where id=$1",[hostPlacement.id]);
+    }finally{await db.end();}
+    await page.reload();
     await chip.press("Enter");
     const preview=async(client:APIRequestContext,occurrence:string)=>ok<{id:string}>(mutation(client,"start",club,{occurrence,title,units:"imperial",operation:randomUUID(),deferStart:true}));
-    const scheduled=async(client:APIRequestContext)=>(await state(client,club)).occurrences.find(item=>item.mine&&item.title===title)!;
     const hostDraft=await preview(owner,(await scheduled(owner)).id);
     const guestDraft=await preview(guest,(await scheduled(guest)).id);
     await page.getByRole("button",{name:"Edit workout and lifting partners"}).press("Enter");
     await expect(picker.getByRole("checkbox",{name:athlete.name})).toBeChecked();
+    await expect(page.getByLabel("Maximum reps (optional)")).toHaveValue("");
     await page.getByLabel("Fixed load (lb)").fill("115");
     await page.getByRole("button",{name:"Save planned workout"}).press("Enter");
     const own=async(client:APIRequestContext)=>(await state(client,club)).occurrences.find(item=>item.mine&&item.title===title)!;

@@ -97,6 +97,9 @@ function PlanDiff({before,after,formatUnits}:{before:Plan;after:Plan;formatUnits
 }
 type DesignMode={kind:"new"}|{kind:"edit";id:string;version:number}|{kind:"duplicate";sourceId:string};
 type DesignDraft={mode:DesignMode;name:string;visibility:string;date:string;rows:Exercise[];units:Profile["units"];partners?:string[]};
+function normalizeDraftRange(row:Exercise):Exercise{
+  return row.kind==="strength"&&row.repsMax!==undefined&&row.repsMax<row.reps?{...row,repsMax:undefined}:row;
+}
 export function WorkoutDesigner({club,template,copy,close,today,profile,action,start,onPlaced,workoutText,members=[],placement}:Pick<Props,"profile"|"action"|"start"|"onPlaced"|"workoutText">&{club?:string;template?:Template;copy?:Template;close?:()=>void;today:string;members?:Dashboard["members"];placement?:Dashboard["occurrences"][number]}){
   const initialMode:DesignMode=template?{kind:"edit",id:template.id,version:template.version}:copy?{kind:"duplicate",sourceId:copy.id}:{kind:"new"};
   const editorScope=template?`edit:${template.id}`:copy?`duplicate:${copy.id}`:"new";
@@ -106,7 +109,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     const rows=placement?.prescription?placement.prescription.exercises.map(row=>placementDesign(exerciseUnits(row,placement.prescription!.units,profile.units))):
       source?source.exercises.map(row=>exerciseUnits(row,source.input_units,profile.units)):
       close?defaultExercises.map(row=>exerciseUnits(row,"imperial",profile.units)):[{...newExercise("strength"),name:"Bench press"}];
-    return {mode:initialMode,name:placement?.title??template?.name??(copy?`${copy.name.slice(0,93)} (copy)`:""),visibility:template?.visibility??"private",date:today,rows,units:profile.units,partners:placement?.partners?.members};
+    return {mode:initialMode,name:placement?.title??template?.name??(copy?`${copy.name.slice(0,93)} (copy)`:""),visibility:template?.visibility??"private",date:today,rows:rows.map(normalizeDraftRange),units:profile.units,partners:placement?.partners?.members};
   }
   const [draft,setDraft]=useState<DesignDraft>(()=>{
     try{
@@ -114,7 +117,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
       if(raw){
         const saved=JSON.parse(raw) as DesignDraft;
         return {...saved,mode:saved.mode??initialMode,date:saved.date&&saved.date<today?today:saved.date,units:profile.units,
-          rows:saved.rows.map(row=>exerciseUnits(row,saved.units,profile.units))};
+          rows:saved.rows.map(row=>normalizeDraftRange(exerciseUnits(row,saved.units,profile.units)))};
       }
     }catch{}
     return blankDraft();
