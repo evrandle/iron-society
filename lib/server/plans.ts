@@ -233,10 +233,13 @@ async function detachUnstarted(client:PoolClient,occurrence:string){
   await client.query("update workouts set occurrence=null where occurrence=$1 and status='active' and started_at is null",[occurrence]);
 }
 async function replaceUnstarted(client:PoolClient,occurrence:string,title:string,rows:Exercise[],mode:Draft["units"]){
+  const {rows:[previous]}=await client.query<{prescription:{exercises:Exercise[];units:Draft["units"]}}>(
+    "select prescription from occurrences where id=$1",[occurrence]);
+  const {rows:baselineRows,...baseline}=prepare(previous.prescription.exercises,previous.prescription.units);
   await client.query(`update workouts set title=$2,draft=$3,version=version+1
-    where occurrence=$1 and status='active' and started_at is null
-    and not exists(select 1 from jsonb_array_elements(draft->'rows') row where row->>'done'='true')`,
-  [occurrence,title,JSON.stringify(prepare(rows,mode))]);
+    where occurrence=$1 and status='active' and started_at is null and draft-'rows'=$4::jsonb
+    and (select coalesce(jsonb_agg(row-'id' order by position),'[]') from jsonb_array_elements(draft->'rows') with ordinality as sets(row,position))=$5::jsonb`,
+  [occurrence,title,JSON.stringify(prepare(rows,mode)),JSON.stringify(baseline),JSON.stringify(baselineRows.map(row=>({...row,id:undefined})))]);
 }
 export async function removePlacement(c:ClubContext,id:string,version:number){
   return transaction(async client=>{

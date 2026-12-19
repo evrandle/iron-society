@@ -63,6 +63,13 @@ test("lifting partners can log separately, opt out, and receive unstarted edits"
       expect(refreshed).toMatchObject({occurrence:item.id,started_at:null});
       expect(refreshed.draft.rows.map(row=>row.load)).toEqual([115,115,115]);
     }
+    const guestPreview=await workout(guest,club,guestDraft.id);
+    const edited={...guestPreview.draft,note:"My setup",rows:guestPreview.draft.rows.map((row,index)=>index===0?{...row,load:105}:row)};
+    await ok(mutation(guest,"draft",club,{id:guestDraft.id,version:guestPreview.version,draft:edited}));
+    const newLoad={...lift,sets:3,load:125};
+    await ok(send("placement-partners",{id:planned.id,version:planned.version,partners:[athlete.id],design:{name:title,exercises:[newLoad]}}));
+    expect((await workout(guest,club,guestDraft.id))).toMatchObject({occurrence:partner.id,draft:edited});
+    expect((await workout(owner,club,hostDraft.id)).draft.rows.map(row=>row.load)).toEqual([125,125,125]);
     expect(partner).toMatchObject({partners:{id:planned.partners!.id,host:host.name,mine:false},due:today});
     expect((await state(guest,club)).meetups.some(item=>item.id===planned.partners!.id)).toBe(false);
     await ok(mutation(guest,"rsvp",club,{id:planned.partners!.id,attending:false}));
