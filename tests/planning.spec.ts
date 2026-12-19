@@ -40,6 +40,13 @@ test("existing and new clubs have twelve editable starter lifting templates",asy
   await push.getByRole("button",{name:"Edit",exact:true}).click();
   const editor=page.locator(".editor-panel");
   await editor.getByLabel("Template name").fill("Club push");
+  const minReps=editor.getByLabel("Minimum reps").first();
+  const maxReps=editor.getByLabel("Maximum reps (optional)").first();
+  const originalMax=await maxReps.inputValue();
+  await maxReps.fill(String(Number(await minReps.inputValue())-1));
+  await editor.getByRole("button",{name:"Save template"}).click();
+  expect(await maxReps.evaluate((input:HTMLInputElement)=>input.validity.rangeUnderflow)).toBe(true);
+  await maxReps.fill(originalMax);
   await editor.getByRole("button",{name:"Save template"}).click();
   await expect(editor).toHaveCount(0);
   const updated=page.locator("details").filter({hasText:"Club push"});

@@ -12,9 +12,11 @@ export const planInput=z.object({
   weekdays:z.array(z.number().int().min(1).max(7)).min(1).max(7),
   lighter:z.array(z.number().int().min(1).max(52)).max(52).default([]),exercises
 });
+const designExercises=exercises.refine(rows=>rows.every(row=>row.kind!=="strength"||row.repsMax===undefined||row.repsMax>=row.reps),
+  "Maximum reps must be at least the minimum reps.");
 export const templateInput=z.object({ id:uuid.optional(), version:z.number().int().positive().optional(),
-  name:z.string().trim().min(1).max(100), exercises, visibility:sharing });
-const design=z.object({name:templateInput.shape.name,exercises});
+  name:z.string().trim().min(1).max(100), exercises:designExercises, visibility:sharing });
+const design=z.object({name:templateInput.shape.name,exercises:designExercises});
 export const placementInput=z.object({due:date,source:z.union([
   z.object({template:uuid}),design,
 ])});

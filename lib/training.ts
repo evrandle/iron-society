@@ -129,7 +129,7 @@ export function blankRow(exercise: Exercise): SetRow {
   return { id: crypto.randomUUID(), exercise:exercise.name, kind:exercise.kind, type:"work", done:false,
     reps: exercise.kind==="strength" ? exercise.reps : 0, load:exercise.load??0,
     distance:exercise.distance??0, seconds:exercise.seconds??0, rest:exercise.rest,targetEffort:exercise.effort,
-    targetReps:exercise.kind==="strength"&&exercise.repsMax!==undefined?[exercise.reps,exercise.repsMax]:undefined,
+    targetReps:exercise.kind==="strength"&&exercise.repsMax!==undefined&&exercise.repsMax>=exercise.reps?[exercise.reps,exercise.repsMax]:undefined,
     instructions:exercise.instructions };
 }
 export function prepare(rows: Exercise[], mode: Draft["units"]): Draft {

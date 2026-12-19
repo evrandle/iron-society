@@ -183,7 +183,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     {rows.map((row,i)=><fieldset key={i}><legend>{row.kind==="strength"?"Strength exercise":"Cardio prescription"} {i+1}</legend><div className="form-grid">
       <label>Movement<input required maxLength={100} list={`${catalog}-${row.kind}`} value={row.name} onChange={e=>patch(i,{name:e.target.value})}/></label>
       <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} step={1} change={sets=>patch(i,{sets:sets??1})}/>
-      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={1} step={1} change={repsMax=>patch(i,{repsMax})}/>
+      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={row.reps} step={1} change={repsMax=>patch(i,{repsMax})}/>
       <ExerciseNum label={`Fixed load (${profile.units==="metric"?"kg":"lb"})`} value={row.load} change={load=>patch(i,{load})}/>
       <ExerciseNum label="% of estimated max (optional)" value={row.fraction===undefined?undefined:row.fraction*100} change={fraction=>patch(i,{fraction:fraction===undefined?undefined:fraction/100})}/>
       <ExerciseNum label="Effort target (RPE)" value={row.effort} change={effort=>patch(i,{effort})}/><label>Superset group<input value={row.superset??""} onChange={e=>patch(i,{superset:e.target.value})}/></label></>:
