@@ -63,6 +63,14 @@ describe("workout notes",()=>{
     expect(result.exercises).toMatchObject([{name:"Bench press",load:185,reps:5}]);
     expect(result.unapplied).toEqual(["bench","rows maybe","bench"]);
   });
+  it("retains a rejected exercise when only its whitespace-normalized quote matches",()=>{
+    const text="bench 185x5; 2 mi\t easy run";
+    const extracted=fakeWorkoutText(text,"log");
+    extracted.entries[1].source="  2 mi easy run  ";
+    const result=mapWorkoutText(extracted,"log","imperial",[],text);
+    expect(result.exercises).toHaveLength(1);
+    expect(result.unapplied).toEqual(["  2 mi easy run  "]);
+  });
   it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
     vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
     const input={mode:"plan" as const,text:"bench 5x5 @185; ambiguous lift"};

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { extractedText,mapWorkoutText,textCatalog,workoutTextLimit,type ExtractedText,type TextMode } from "../workout-text";
+import { extractedText,mapWorkoutText,normalizeWorkoutQuote,textCatalog,workoutTextLimit,type ExtractedText,type TextMode } from "../workout-text";
 import { uuid,type Draft } from "../training";
 import { Problem } from "./db";
 import { isProductionDeployment } from "../../scripts/production-config.mjs";
@@ -72,7 +72,11 @@ For cardio use an empty reps array. Quote the exact original source fragment for
   const content=body.output.flatMap(item=>item.type==="message"?item.content??[]:[]).filter(item=>item.type==="output_text");
   if(content.length!==1||!content[0].text)throw new Error();
   const parsed=extractedText.parse(JSON.parse(content[0].text));
-  return {...parsed,issues:parsed.issues.map(issue=>issue.trim()).filter(issue=>issue&&text.includes(issue))};
+  const notes=normalizeWorkoutQuote(text);
+  return {...parsed,issues:parsed.issues.filter(issue=>{
+    const quote=normalizeWorkoutQuote(issue);
+    return quote&&notes.includes(quote);
+  })};
 }
 
 export async function parseWorkoutText(input:z.infer<typeof textInput>,units:Draft["units"],prescribed:Movement[]=[],fetcher=fetch){

@@ -24,6 +24,7 @@ export const extractedText=z.strictObject({
   issues:z.array(z.string())
 });
 export type ExtractedText=z.infer<typeof extractedText>;
+export const normalizeWorkoutQuote=(quote:string)=>quote.trim().replace(/\s+/g," ");
 export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["units"],prescribed:Movement[]=[],text?:string):TextResult{
   const issues=data.issues.map(source=>({source,message:"Could not read"}));
   const exercises:{entry:Exercise;item:ExtractedText["entries"][number]}[]=[];
@@ -71,7 +72,11 @@ export function mapWorkoutText(data:ExtractedText,mode:TextMode,units:Draft["uni
   if(limited)visibleIssues.push("Some exercises or sets exceeded the workout limit and were not included.");
   const omitted=exercises.filter(({item},i)=>i>=preview.length&&item!==exercises[i-1]?.item);
   const rejected=[...issues.map(({source})=>source),...omitted.map(({item})=>item.source)];
-  const unapplied=rejected.filter(source=>source.trim()&&(text===undefined||text.includes(source)));
+  const notes=text===undefined?undefined:normalizeWorkoutQuote(text);
+  const unapplied=rejected.filter(source=>{
+    const quote=normalizeWorkoutQuote(source);
+    return quote&&(notes===undefined||notes.includes(quote));
+  });
   return {exercises:preview,issues:visibleIssues,unapplied};
 }
 
