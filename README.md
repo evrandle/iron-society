@@ -67,6 +67,8 @@ On **Home → Start workout**, add strength and cardio exercises, set targets an
 
 Opening a workout lets you review and edit its sets before pressing **Start** to begin the elapsed timer. Until then, a personal workout on **Calendar** can still be rescheduled or removed. Previously published plan versions are copied to templates; their existing occurrences, dates and history are preserved.
 
+Use **Lifting with** in the workout designer or edit an unstarted calendar placement to tag club members. Each member gets a separately scaled workout and can remove it from their calendar before starting. The host can edit or move the unstarted copies; started and completed logs stay intact. Only shared results appear in the club feed.
+
 **Train → Templates** includes 12 shared Iron Society library workouts for each club, including push/pull/legs, upper/lower A/B, and focused muscle-group days. Allow roughly 45–60 minutes including a warm-up. Start with lighter ramp-up sets, then select your own working loads using the RPE targets (8 ≈ two reps in reserve). Any member can use or duplicate them; the owner can edit the club’s original. These are original sessions informed by [Hevy’s upper/lower examples](https://www.hevyapp.com/upper-lower-split-complete-guide/) and [Muscle & Strength’s 45–60 minute upper/lower workouts](https://www.muscleandstrength.com/workouts/maul-workout).
 
 ### Group workouts

@@ -6,6 +6,7 @@ import { formatTime,fromGrams,fromMillimeters } from "@/lib/domain";
 import { formatTrainingLoad } from "@/lib/training";
 import type { Action,Club,Dashboard,Feed,FeedItem,Meetup,Occurrence,Profile,Workout } from "@/lib/view";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,useRevealHeading,value } from "./common";
+import { WorkoutDesigner } from "./plans";
 
 type Shared={data:Dashboard;profile:Profile;action:Action;start:(title:string,occurrence?:string,options?:object)=>Promise<void>};
 function resultTotals(item:Pick<Workout,"volume_g"|"distance_mm">,profile:Profile){
@@ -118,13 +119,13 @@ export function Calendar({data,profile,startWeek,setWeek,action,start}:Shared&{s
   const missed=data.occurrences.filter(item=>item.mine&&item.due<data.today&&!item.completed&&!item.started&&item.status==="scheduled");
   const meetups=data.meetups.filter(item=>item.due>=days[0].toISODate()!&&item.due<=days[6].toISODate()!);
   const changeWeek=(next:string)=>{setEditing(null);setError("");setWeek(next);};
-  const session=(item:Occurrence)=>item.mine?<button className={`session-chip ${item.completed?"done":item.status==="skipped"?"skipped":""}`} onClick={()=>{setEditing(item.id);setError("");}}>{item.completed&&<Icon name="check" size={14}/>}<span>{item.title}{item.status==="skipped"&&<small>Skipped</small>}</span></button>:<span className="session-chip other">Training</span>;
+  const session=(item:Occurrence)=>item.mine?<button className={`session-chip ${item.completed?"done":item.status==="skipped"?"skipped":""}`} onClick={()=>{setEditing(item.id);setError("");}}>{item.completed&&<Icon name="check" size={14}/>}<span>{item.title}{item.status==="skipped"?<small>Skipped</small>:item.partners&&!item.partners.mine?<small>Lifting with {item.partners.host}</small>:null}</span></button>:<span className="session-chip other">Training</span>;
   return <><Header kicker="PLAN TOGETHER" title="Training calendar" description="Make time for the work, and see when the club is training." action={<div className="actions"><Link href="/design" className="button button-primary"><Icon name="plus"/>Design a workout</Link><Link href="/train/templates" className="button">Browse templates</Link></div>}/>
     <div className="card calendar"><div className="calendar-toolbar"><div><div className="eyebrow">WEEK OF</div><h2>{week.toFormat("LLLL d")} – {week.plus({days:6}).toFormat("LLL d")}</h2></div><div className="week-controls"><button className="icon-button" aria-label="Previous week" onClick={()=>changeWeek(week.minus({weeks:1}).toISODate()!)}><Icon name="left"/></button><button className="button" onClick={()=>changeWeek("")}>Today</button><button className="icon-button" aria-label="Next week" onClick={()=>changeWeek(week.plus({weeks:1}).toISODate()!)}><Icon name="arrow"/></button></div></div>
     <table className="week-grid"><thead><tr><th scope="col">Athlete</th>{days.map(date=><th scope="col" key={date.toISODate()} className={date.toISODate()===data.today?"is-today":""}>{date.toFormat("ccc")}<strong>{date.toFormat("d")}</strong></th>)}</tr></thead><tbody>
       {[...data.members].sort((a,b)=>Number(b.id===profile.id)-Number(a.id===profile.id)).map(member=><tr key={member.id}><th scope="row"><span className="avatar">{member.initials||initials(member.name)}</span>{member.name.split(" ")[0]}</th>{days.map(date=><td key={date.toISODate()} className={date.toISODate()===data.today?"is-today":""}>{forDay(date.toISODate()!).filter(item=>item.athlete===member.id).map(item=><div key={item.id}>{session(item)}</div>)}</td>)}</tr>)}</tbody></table>
     <div className="mobile-agenda">{days.map(date=><section key={date.toISODate()} className={date.toISODate()===data.today?"is-today":""}><h3>{date.toFormat("ccc, LLL d")} {date.toISODate()===data.today&&<small>Today</small>}</h3>{forDay(date.toISODate()!).length?forDay(date.toISODate()!).map(item=><div key={item.id}><span>{item.mine?"You":data.members.find(member=>member.id===item.athlete)?.name}</span>{session(item)}</div>):<p className="meta">Nothing scheduled</p>}</section>)}</div></div>
-    {editing&&<OccurrenceDetails key={`${editing.id}:${editing.version}`} occurrence={editing} today={data.today} action={action} start={start} close={()=>setEditing(current=>current===editing.id?null:current)}/>}
+    {editing&&<OccurrenceDetails key={`${editing.id}:${editing.version}`} occurrence={editing} today={data.today} members={data.members} profile={profile} action={action} start={start} close={()=>setEditing(current=>current===editing.id?null:current)}/>}
     <section className="card card-pad"><div className="section-line"><h2>Group meetups</h2><button className="button" aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?"Close form":"Schedule a meetup"}</button></div>
     {creating&&<Form label="Invite the club" submit={async d=>{await action("meetup",{title:value(d,"title"),due:value(d,"date"),workout:meetupSource(d)});setCreating(false);}}>
       <div className="form-grid"><label>Meetup title<input name="title" required maxLength={100}/></label><label>Date<input name="date" type="date" min={data.today} defaultValue={data.today} required/></label><MeetupWorkout data={data}/></div>
@@ -169,20 +170,25 @@ function MeetupCard({meetup,data,profile,action,onError}:{meetup:Meetup;data:Das
     }}><MeetupWorkout key={meetup.workout?.id??"none"} data={data} workout={meetup.workout}/></Form></details>}
   </section>;
 }
-function OccurrenceDetails({occurrence,today,action,start,close}:Pick<Shared,"action"|"start">&{occurrence:Occurrence;today:string;close:()=>void}){
-  const [error,setError]=useState(""),[overlap,setOverlap]=useState(false);
+function OccurrenceDetails({occurrence,today,members,profile,action,start,close}:Pick<Shared,"action"|"start"|"profile">&{occurrence:Occurrence;today:string;members:Dashboard["members"];close:()=>void}){
+  const [error,setError]=useState(""),[overlap,setOverlap]=useState(false),[designing,setDesigning]=useState(false);
   const heading=useRevealHeading();
-  const {id,title,due,original_due,completed,started,flexible,status,prescription,version}=occurrence;
+  const {id,title,due,original_due,completed,started,flexible,status,prescription,version,partners}=occurrence;
   const scheduled=status==="scheduled";
+  const guest=partners&&!partners.mine;
   return <section className="card card-pad edit-occurrence"><div className="section-line"><h2 ref={heading} tabIndex={-1}>{title}</h2><button className="icon-button" aria-label="Close workout details" onClick={close}><Icon name="close"/></button></div>
     {status==="skipped"&&<span className="occurrence-status">Skipped</span>}
     <p>{dayLabel(due)}{due!==original_due&&` · originally ${dayLabel(original_due)}`}</p>
+    {guest&&<p>Lifting with {partners.host}</p>}
+    {partners?.mine&&partners.members.length>0&&<p>Lifting with {members.filter(member=>partners.members.includes(member.id)).map(member=>member.name).join(", ")}</p>}
     {prescription?.exercises.map((item,i)=><p key={i}>{item.name} · {item.kind==="strength"?`${item.sets} × ${item.reps}`:`${item.sets} segment(s)${item.seconds?` × ${item.seconds}s`:""}`}{item.load!==undefined&&` at ${formatTrainingLoad(item.load,prescription.units)}`}{item.effort!==undefined&&` · Target RPE ${item.effort}/10`}{item.source&&` · ${item.source}`}</p>)}
     {completed?<Link className="button" href={`/train/session/${completed}`}>View completed workout</Link>:started?<Link className="button" href={`/train/session/${started}`}>Resume workout</Link>:<>{scheduled&&<button className="button button-primary" onClick={()=>void start(title,id).catch(e=>setError(e.message))}>Start workout</button>}
-    <Form label="Reschedule" submit={async d=>{try{await action("move",{id,due:value(d,"when"),version,future:d.has("future"),allowOverlap:d.has("overlap")});close();}catch(e){setOverlap(e instanceof APIError&&(e.details as {overlap?:boolean}|undefined)?.overlap===true);throw e;}}}>
+    {!guest&&<Form label="Reschedule" submit={async d=>{try{await action("move",{id,due:value(d,"when"),version,future:d.has("future"),allowOverlap:d.has("overlap")});close();}catch(e){setOverlap(e instanceof APIError&&(e.details as {overlap?:boolean}|undefined)?.overlap===true);throw e;}}}>
       <label>New date<input name="when" type="date" min={flexible?today:undefined} required defaultValue={due}/></label>{!flexible&&<label className="checkline"><input type="checkbox" name="future"/>This and future occurrences</label>}
-      {overlap&&<label className="checkline"><input type="checkbox" name="overlap"/>Schedule despite overlap</label>}</Form>
-    {scheduled&&<button className="button" onClick={()=>void action(flexible?"remove-placement":"skip",{id,version}).then(close).catch(e=>setError(e.message))}>{flexible?"Remove from calendar":"Skip session"}</button>}</>}
+      {overlap&&<label className="checkline"><input type="checkbox" name="overlap"/>Schedule despite overlap</label>}</Form>}
+    {scheduled&&<button className="button" onClick={()=>void (guest?action("rsvp",{id:partners.id,attending:false}):action(flexible?"remove-placement":"skip",{id,version})).then(close).catch(e=>setError(e.message))}>{guest||flexible?"Remove from calendar":"Skip session"}</button>}
+    {scheduled&&!guest&&flexible&&due>=today&&prescription&&<button className="button" aria-expanded={designing} onClick={()=>setDesigning(!designing)}>Edit workout and lifting partners</button>}
+    {designing&&<WorkoutDesigner placement={occurrence} close={()=>setDesigning(false)} members={members} today={today} profile={profile} action={action} start={start} onPlaced={()=>undefined}/>}</>}
     <details><summary>Copy to another date</summary><Form label="Copy session" submit={async d=>{await action("copy-occurrence",{id,due:value(d,"date"),allowOverlap:d.has("overlap")});close();}}>
       <label>Copy date<input name="date" type="date" min={today} required/></label><label className="checkline"><input type="checkbox" name="overlap"/>Schedule despite an existing workout</label>
     </Form></details>

@@ -6,9 +6,9 @@ import { summarize } from "../workout-math";
 import { detachCandidate } from "./connections";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
-import { resolveDesign,workoutDesignInput } from "./plans";
+import { insertPlacement,partnersInput,resolveDesign,todayFor,workoutDesignInput } from "./plans";
 
-export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),design:workoutDesignInput.optional(),deferStart:z.boolean().optional(),units});
+export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),design:workoutDesignInput.optional(),partners:partnersInput,deferStart:z.boolean().optional(),units});
 export const draftInput=z.object({id:uuid,version:z.number().int().positive(),draft,startedAt:z.iso.datetime().optional()});
 const completionInput=draftInput.extend({operation:uuid,visibility:sharing});
 export const finishInput=completionInput.extend({finishedAt:z.iso.datetime().optional()});
@@ -36,7 +36,13 @@ function requireVersion(row:{version:number},v:number) {
 export async function ownWorkout(c:ClubContext,id:string) {
   const {rows:[row]}=await db.query(`select ${historySelect} from workouts where id=$1 and club=$2 and athlete=$3 and status<>'discarded'`,[id,c.id,c.athlete]);
   if(!row) throw new Problem(404,"Workout not found.");
-  return {...row,milestones:row.status==="completed"?await milestones(db,row.id):[]};
+  const group=row.occurrence?(await db.query(`select g.title,
+    coalesce((select jsonb_agg(jsonb_build_object('name',a.name,'volume',w.volume_g::text,'distance',w.distance_mm::text) order by a.name,a.id)
+      from occurrences o join memberships m on (m.club,m.athlete)=(o.club,o.athlete) and m.status='active'
+      join athletes a on a.id=o.athlete join workouts w on w.occurrence=o.id and w.status='completed'
+      where o.group_workout=g.id and (w.athlete=$2 or w.visibility='club')),'[]') results
+    from occurrences o join group_workouts g on g.id=o.group_workout where o.id=$1 and g.partner_session`,[row.occurrence,c.athlete])).rows[0]:null;
+  return {...row,group,milestones:row.status==="completed"?await milestones(db,row.id):[]};
 }
 async function milestones(client:Pick<PoolClient,"query">,id:string) {
   const better=`b.club=o.club and b.athlete=o.athlete and b.metric=o.metric and b.protocol=o.protocol and b.performed_at<o.performed_at`;
@@ -71,6 +77,7 @@ async function requireNoRunningWorkout(client:PoolClient,c:ClubContext){
 }
 export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput>) {
   return transaction(async(client)=>{
+    if(input.partners.length)await client.query("select id from clubs where id=$1 for update",[c.id]);
     await serialize(client,c);
     const old=await receipt(client,c,input.operation,"start");
     if(old) return old;
@@ -82,6 +89,8 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
     let rows=input.exercises??[];
     let mode=input.units;
     let name=input.title;
+    let occurrence=input.occurrence;
+    if(input.partners.length&&(!input.design||occurrence||input.date))throw new Problem(400,"Choose lifting partners for a new workout design.");
     if(input.occurrence) {
       const plan=await scheduledOccurrence(client,c,input.occurrence);
       if(!plan)throw new Problem(404,"Planned workout not found.");
@@ -98,12 +107,13 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
       const design=await resolveDesign(client,c,input.design,mode);
       rows=design.exercises;
       name=design.name;
+      if(input.partners.length)occurrence=(await insertPlacement(client,c,todayFor(c),design.source,rows,mode,input.partners)).id;
     }
     const current=DateTime.fromJSDate(now(),{zone:c.timezone});
     if(input.date && input.date>current.toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const stamp=input.date&&input.date!==current.toISODate()?DateTime.fromISO(input.date,{zone:c.timezone}).set({hour:12}):current;
     const {rows:[row]}=await client.query(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,started_at,log_date)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id,club,version`,[c.id,c.athlete,input.occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),input.deferStart?null:current.toJSDate(),input.deferStart&&!input.occurrence&&input.date!==current.toISODate()?input.date??null:null]);
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id,club,version`,[c.id,c.athlete,occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),input.deferStart?null:current.toJSDate(),input.deferStart&&!occurrence&&input.date!==current.toISODate()?input.date??null:null]);
     await remember(client,c,input.operation,"start",row);
     return row;
   });
