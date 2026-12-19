@@ -56,9 +56,11 @@ async function openAI(text:string,mode:TextMode,units:Draft["units"],prescribed:
 Use sets x reps with optional @ load for planning, and load x reps x sets or load x comma-separated reps for logging.
 Use one entry per exercise and weight group with a single reps value for uniform sets, or the exact list for varying sets.
 Preserve explicit units, use null for unspecified units (athlete prefers ${units}), convert durations and rest to seconds.
-Use the catalog or prescribed name when clearly equivalent; keep explicit custom movements. Never guess between similarly named movements.
+Attach explicit rest to the preceding exercise even when separated by a comma. Preserve explicit cardio pace descriptions such as easy or steady in pace.
+Use the catalog or prescribed name when clearly equivalent; keep explicit custom movements without flagging them. Never guess between similarly named movements.
 Separate uncertain or unsupported fragments into human-readable issues and do not include them in entries. No invented numbers.
-Strength results require explicit load (0 for explicitly unweighted) and reps. Cardio results require distance and duration.
+For planning, load is optional and cardio can specify distance, duration, or both; do not flag missing optional fields.
+For logging, strength requires explicit load (0 for explicitly unweighted) and reps, and cardio requires distance and duration.
 For cardio use an empty reps array. Give a short source fragment for each entry, null for missing scalar values, and no extra fields.`,
       input:JSON.stringify({mode,catalog:textCatalog,prescribed,text}),
       text:{format:{type:"json_schema",name:"workout_notes",strict:true,schema:outputSchema}}})
