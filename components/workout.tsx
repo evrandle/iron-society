@@ -146,7 +146,9 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
         await clearBlockedStart(e,snapshot.startRequestedAt);
         if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
         if(navigator.onLine) setError((e as Error).message);
+        return;
       } finally {saving.current=false;}
+      void complete();
     },model.startRequestedAt?0:650);
     return()=>clearTimeout(timer);
   },[active,club.id,complete,conflict,id,model,offline,persist,refresh,clearBlockedStart]);
