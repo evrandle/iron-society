@@ -5,6 +5,7 @@ import { fromGrams,fromMillimeters } from "@/lib/domain";
 import { prepareWorkoutPhoto,workoutPhotoLimit } from "@/lib/photo-image";
 import type { PhotoWorkout,Profile,WorkoutPhoto } from "@/lib/view";
 import { dayLabel,Form,formatNumber,Header,Link,State,value } from "./common";
+import { WorkoutRecapSection } from "./workout-recap";
 
 function PhotoImage({photo,large=false}:{photo:WorkoutPhoto;large?:boolean}){
   /* eslint-disable-next-line @next/next/no-img-element */
@@ -54,6 +55,7 @@ export function WorkoutPhotos({club,id,profile,own,revision,onChange}:{club:stri
     {!own&&workout&&<><Link href="/home" className="text-link back">Back to Home</Link>
       <Header kicker="CLUB WORKOUT" title={workout.title} description={`${workout.name} · ${dayLabel(workout.local_date,"cccc, LLLL d")}`}/>
       <p className="meta">{formatNumber(fromGrams(Number(workout.volume_g),profile.units),1)} {profile.units==="metric"?"kg":"lb"} work volume · {formatNumber(fromMillimeters(Number(workout.distance_mm),profile.units),2)} {profile.units==="metric"?"km":"mi"}</p>
+      <section className="card card-pad"><WorkoutRecapSection club={club} id={id}/></section>
     </>}
     <section className="card card-pad"><h2>Workout photos</h2>
       {own&&<p className="meta">Up to {workoutPhotoLimit} photos. Only you can see them before you finish. Afterward, they follow the workout’s visibility.</p>}

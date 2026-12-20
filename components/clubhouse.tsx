@@ -6,6 +6,7 @@ import { formatTime,fromGrams,fromMillimeters } from "@/lib/domain";
 import { formatTrainingLoad } from "@/lib/training";
 import type { Action,Club,Dashboard,Feed,FeedItem,Meetup,Occurrence,Profile,Workout } from "@/lib/view";
 import { PhotoGallery } from "./workout-photos";
+import { RecapText,ShareWorkout } from "./workout-recap";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,useRevealHeading,value } from "./common";
 import { WorkoutDesigner } from "./plans";
 
@@ -30,12 +31,14 @@ function ActivityPost({item,club,profile,action,grouped=false}:{item:FeedItem;cl
     <div className="avatar post-avatar">{item.initials||initials(item.name)}</div><div className="post-content">
       <div className="post-top"><strong>{item.name}</strong><span>{dayLabel(item.performed_at)}</span></div>
       {!grouped&&<p>{item.title}</p>}{totals&&<div className="meta">{totals}</div>}
+      {item.recap&&<RecapText recap={item.recap}/>}
       {!!item.photos?.length&&<PhotoGallery photos={item.photos}/>}
       {item.prs.length>0&&<span className="tag record"><Icon name="record" size={14}/> Personal record · {item.prs.join(", ").replaceAll("-"," ")}</span>}
       <div className="post-controls">
         <button className={item.reacted?"reaction reacted":"reaction"} aria-pressed={item.reacted} aria-label={`Applaud · ${item.reactions} reactions`} onClick={()=>feedback("react",{id:item.id,on:!item.reacted})}><Icon name="applaud" size={15}/>{item.reactions}</button>
         <button className="comment-toggle" aria-expanded={expanded} aria-controls={thread} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?"down":"arrow"} size={14}/>Comments ({item.comments.length})</button>
       </div>
+      <ShareWorkout club={club.id} id={item.id}/>
       <div id={thread} hidden={!expanded} className="comment-thread">
         {item.comments.map(comment=><p key={comment.id}><strong>{comment.name}</strong> {comment.body}{(comment.athlete===profile.id||club.role!=="member")&&<button className="text-button" onClick={()=>feedback("remove-comment",{id:comment.id})}>Delete</button>}</p>)}
         <Form label="Post" submit={async d=>{

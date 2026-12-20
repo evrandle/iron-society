@@ -1,5 +1,7 @@
+import { after } from "next/server";
 import { logInboundSms,smsInput } from "@/lib/server/sms-inbound";
 import { smsConfig,validTwilioSignature } from "@/lib/server/twilio";
+import { writeWorkoutRecap } from "@/lib/server/workout-recap";
 
 function twiml(message:string|null){
   const body=message?.replace(/[<>&]/g,char=>char==="<"?"&lt;":char===">"?"&gt;":"&amp;");
@@ -33,7 +35,7 @@ export async function POST(request:Request){
     if(["From","To","Body","MessageSid"].some(key=>params.getAll(key).length!==1))return new Response(null,{status:400});
     const input=smsInput(params);
     if(!input.success)return twiml(null);
-    return twiml(await logInboundSms(input.data,config));
+    return twiml(await logInboundSms(input.data,config,(club,id,version)=>after(()=>writeWorkoutRecap(club,id,version))));
   }catch{
     return new Response(null,{status:500});
   }

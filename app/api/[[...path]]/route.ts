@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after,NextRequest, NextResponse } from "next/server";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { demoAthletes, login, logout, sendCode, throttle, viewer } from "@/lib/server/auth";
@@ -22,6 +22,8 @@ import { stravaEvent } from "@/lib/server/strava";
 import { parseWorkoutText,prescribedMovements,textInput,workoutTextAvailable } from "@/lib/server/workout-text";
 import { phoneNumber,smsConfig } from "@/lib/server/twilio";
 import { removeSmsPhone,requestSmsCode,smsPhone,verifySmsCode } from "@/lib/server/sms-phones";
+import { requestWorkoutRecap,visibleRecap,workoutRecap,workoutRecapCard,writeWorkoutRecap } from "@/lib/server/workout-recap";
+import { renderWorkoutCard } from "./workout-card";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
@@ -171,6 +173,8 @@ async function run(request:NextRequest) {
       if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
       if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor"),uuid.optional().parse(query.get("member")??undefined)));
       if(action==="workout-photos") return reply(await workoutPhotos(c,session!,uuid.parse(query.get("id"))));
+      if(action==="workout-recap") return reply(await workoutRecap(c,uuid.parse(query.get("id"))));
+      if(action==="workout-recap-card") return renderWorkoutCard(await workoutRecapCard(c,uuid.parse(query.get("id"))));
       if(action==="photo"){
         const id=uuid.parse(query.get("id")),etag=`"${id}"`;
         const cached=request.headers.get("if-none-match")?.split(",").some(tag=>{
@@ -183,9 +187,12 @@ async function run(request:NextRequest) {
       }
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
-        const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>
-          db.query(`select * from ${table} where athlete=$1 and club=$2`,[actor.id,c.id])));
-        return reply({exportedAt:now(),workouts:workouts.rows,observations:observations.rows,goals:goals.rows});
+        const [workouts,observations,goals]=await Promise.all([
+          db.query(`select to_jsonb(w)-array['recap_dependencies','recap_job','recap_requested_at']
+            || jsonb_build_object('recap',${visibleRecap}) workout from workouts w where athlete=$1 and club=$2`,[actor.id,c.id]),
+          ...["observations","goals"].map(table=>db.query(`select * from ${table} where athlete=$1 and club=$2`,[actor.id,c.id]))
+        ]);
+        return reply({exportedAt:now(),workouts:workouts.rows.map(row=>row.workout),observations:observations.rows,goals:goals.rows});
       }
     } else {
       switch(action) {
@@ -246,8 +253,18 @@ async function run(request:NextRequest) {
         case "copy-occurrence": return reply(await copyOccurrence(c,uuid.parse(body.id),date.parse(body.due),z.boolean().parse(body.allowOverlap??false)));
         case "start": return reply(await startWorkout(c,startInput.parse(body)));
         case "draft": return reply(await saveDraft(c,draftInput.parse(body)));
-        case "finish": return reply(await saveFinished(c,finishInput.parse(body)));
-        case "edit": return reply(await saveFinished(c,editInput.parse(body),true));
+        case "finish":
+        case "edit": {
+          const input=(action==="edit"?editInput:finishInput).parse(body);
+          const saved=await saveFinished(c,input,action==="edit");
+          after(()=>writeWorkoutRecap(c,input.id,saved.version));
+          return reply(saved);
+        }
+        case "workout-recap": {
+          const id=uuid.parse(body.id),job=await requestWorkoutRecap(c,id);
+          after(()=>writeWorkoutRecap(c,id,job.version,job.recap_job));
+          return reply({pending:true},202);
+        }
         case "discard": await discardWorkout(c,uuid.parse(body.id)); break;
         case "csv-preview": return reply(await importHistory(c,csvInput.parse(body),false));
         case "csv-import": return reply(await importHistory(c,csvInput.parse(body),true));
