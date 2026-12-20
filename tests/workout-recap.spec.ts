@@ -89,7 +89,9 @@ test("finish, share and regenerate a recap at 360px without leaking private work
       title:previous.title,visibility:"private"}));
     expect((await read<RecapView>(get(guest,"workout-recap",present.id))).recap).toBeNull();
     const exported=await read<{workouts:{id:string;recap:unknown}[]}>(owner.get(`/api/export?club=${club}`));
-    expect(exported.workouts.find(workout=>workout.id===present.id)).toMatchObject({recap:null});
+    expect(exported.workouts.find(workout=>workout.id===present.id)).toMatchObject({
+      recap:null,volume_g:expect.any(String),distance_mm:"0"
+    });
     expect(JSON.stringify(exported)).not.toContain("recap_dependencies");
     const statsCard=await get(guest,"workout-recap-card",present.id);
     const fallback=await sharp(await statsCard.body()).metadata();

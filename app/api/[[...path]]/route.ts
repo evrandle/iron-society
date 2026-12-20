@@ -188,12 +188,16 @@ async function run(request:NextRequest) {
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all([
-          db.query(`select to_jsonb(w)-array['recap_dependencies','recap_job','recap_requested_at']
-            || jsonb_build_object('recap',case when w.status='completed' then ${visibleRecap} end) workout
+          db.query(`select w.*,case when w.status='completed' then ${visibleRecap} end export_recap
             from workouts w where athlete=$1 and club=$2`,[actor.id,c.id]),
           ...["observations","goals"].map(table=>db.query(`select * from ${table} where athlete=$1 and club=$2`,[actor.id,c.id]))
         ]);
-        return reply({exportedAt:now(),workouts:workouts.rows.map(row=>row.workout),observations:observations.rows,goals:goals.rows});
+        return reply({exportedAt:now(),workouts:workouts.rows.map(({export_recap,...workout})=>{
+          delete workout.recap_dependencies;
+          delete workout.recap_job;
+          delete workout.recap_requested_at;
+          return {...workout,recap:export_recap};
+        }),observations:observations.rows,goals:goals.rows});
       }
     } else {
       switch(action) {
