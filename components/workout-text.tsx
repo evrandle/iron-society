@@ -22,7 +22,7 @@ export function WorkoutText({club,mode,workout,units,apply}:{club:string;mode:Te
       setMessage(review.unapplied.length?applied+" Only notes that weren’t applied are still in the box.":applied);
     }catch(e){setError((e as Error).message);}
   }
-  return <fieldset className="form">
+  return <fieldset className="form workout-text">
     <legend>{planning?"Plan in plain text":"Log in plain text"}</legend>
     <label>{planning?"Workout plan notes":"Workout result notes"}
       <textarea rows={3} maxLength={workoutTextLimit} value={text} disabled={busy}

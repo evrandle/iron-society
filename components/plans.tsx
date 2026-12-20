@@ -185,7 +185,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
   }
   return <section className="card card-pad editor-panel"><div className="section-line"><h2 ref={heading} tabIndex={-1}>{title}</h2>{close?<button className="icon-button" aria-label="Close editor" onClick={close}><Icon name="close"/></button>:<Link className="button" href="/train/templates">Browse templates</Link>}</div>
     {club&&workoutText&&<WorkoutText club={club} mode="plan" units={profile.units} apply={setRows}/>}
-    <form className="form" onSubmit={submit}>
+    <form className="form designer-form" onSubmit={submit}>
     <label>{close&&!placement?"Template name":"Workout name"}<input name="name" required maxLength={100} value={draft.name} onChange={e=>updateDraft({name:e.target.value})}/></label>
     {!placement&&(template?.library_key?<p className="meta">Iron Society library · Shared with club</p>:<label>Template visibility<select name="visibility" value={draft.visibility} onChange={e=>updateDraft({visibility:e.target.value})}><option value="private">Only me</option><option value="club">Share with club</option></select></label>)}
     <datalist id={`${catalog}-strength`}>{strengthMovements.map(name=><option key={name} value={name}/>)}</datalist>
