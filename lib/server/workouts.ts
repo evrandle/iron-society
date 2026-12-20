@@ -53,9 +53,12 @@ async function milestones(client:Pick<PoolClient,"query">,id:string) {
   return rows.map(row=>row.metric as string);
 }
 export async function workoutClub(athlete:string,id:string) {
-  const {rows:[row]}=await db.query("select club from workouts where id=$1 and athlete=$2",[id,athlete]);
+  const {rows:[row]}=await db.query<{club:string;own:boolean}>(`select w.club,w.athlete=$2 own from workouts w
+    where w.id=$1 and (w.athlete=$2 or (w.status='completed' and w.visibility='club'
+      and exists(select 1 from memberships m where m.club=w.club and m.athlete=w.athlete and m.status='active')
+      and exists(select 1 from memberships m where m.club=w.club and m.athlete=$2 and m.status='active')))`,[id,athlete]);
   if(!row)throw new Problem(404,"Workout not found.");
-  return row.club as string;
+  return row;
 }
 const availableOccurrence=`o.status='scheduled'
     and (o.group_workout is null or exists(select 1 from group_workouts g join group_rsvps r on r.group_workout=g.id
@@ -247,6 +250,7 @@ export async function discardWorkout(c:ClubContext,id:string) {
     else await detachCandidate(client,id);
     await client.query("delete from observations where workout=$1",[id]);
     await client.query("delete from feed_events where workout=$1",[id]);
+    await client.query("delete from progress_photos where workout=$1",[id]);
     await client.query("update workouts set status='discarded',visibility='private',draft='{}',note='',volume_g=0,distance_mm=0,version=version+1 where id=$1",[id]);
     if(row.occurrence)await client.query(`update occurrences o set status='superseded',superseded_at=$2,version=version+1
       from group_workouts g where o.id=$1 and g.id=o.group_workout and (g.workout is null or not exists(

@@ -3,13 +3,15 @@ import { DateTime } from "luxon";
 import sharp from "sharp";
 import { z } from "zod";
 import { MM_PER_MILE } from "../domain";
+import { workoutPhotoLimit } from "../photo-image";
 import { date,sharing,uuid } from "../training";
-import { db,now,Problem } from "./db";
+import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
+import type { PhotoWorkout,WorkoutPhoto } from "../view";
 
 export const photoSize=4*1024*1024;
-export const photoInput=z.object({caption:z.string().trim().max(100),takenOn:date,
-  data:z.base64().max(Math.ceil(photoSize/3)*4)});
+export const photoInput=z.object({caption:z.string().trim().max(100).default(""),takenOn:date.optional(),workout:uuid.optional(),
+  data:z.base64().max(Math.ceil(photoSize/3)*4)}).refine(p=>p.workout||p.takenOn,"Choose a photo date.");
 export const photoAction=z.object({id:uuid,visibility:sharing.nullable()});
 export const recapYear=z.coerce.number().int().min(1900).max(9998);
 const recapOptions=z.object({workouts:z.boolean(),miles:z.boolean(),awards:z.boolean()});
@@ -19,33 +21,66 @@ const hidden=()=>new Problem(404,"Photo not found.");
 const signature=(session:string,c:ClubContext,id:string,expires:number)=>
   createHmac("sha256",session).update(`${c.id}:${c.athlete}:${id}:${expires}`).digest("hex");
 
-const photoCursor=z.object({date,id:uuid});
-export async function progressPhotos(c:ClubContext,session:string,cursor:string|null){
+const photoCursor=z.object({date,at:z.iso.datetime(),id:uuid});
+type PhotoRow=Omit<WorkoutPhoto,"url">;
+const photoFields=`p.id,p.athlete,a.name,p.caption,coalesce(w.local_date,p.taken_on)::text taken_on,
+  coalesce(w.visibility,p.visibility) visibility,p.workout`;
+const photoSource=`from progress_photos p
+  join memberships m on (m.club,m.athlete)=(p.club,p.athlete) and m.status='active'
+  join athletes a on a.id=p.athlete left join workouts w on w.id=p.workout`;
+const visibleWorkout=`w.status<>'discarded' and (w.athlete=$2 or (w.status='completed' and w.visibility='club'))`;
+const visiblePhoto=`((p.workout is null and (p.athlete=$2 or p.visibility='club')) or (${visibleWorkout}))`;
+function signedPhotos(c:ClubContext,session:string,rows:PhotoRow[]):WorkoutPhoto[]{
+  const expires=+now()+5*60_000;
+  return rows.map(p=>({...p,url:`/api/photo?club=${c.id}&id=${p.id}&expires=${expires}&signature=${signature(session,c,p.id,expires)}`}));
+}
+export async function progressPhotos(c:ClubContext,session:string,cursor:string|null,member?:string){
   let marker:z.infer<typeof photoCursor>|null=null;
   if(cursor!==null){
     try{marker=photoCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString()));}
     catch{throw new Problem(400,"Invalid photo vault cursor.");}
   }
-  const {rows}=await db.query<{id:string;athlete:string;name:string;caption:string;taken_on:string;visibility:"private"|"club"}>(
-    `select p.id,p.athlete,a.name,p.caption,p.taken_on::text,p.visibility from progress_photos p
-    join memberships m on (m.club,m.athlete)=(p.club,p.athlete) and m.status='active' join athletes a on a.id=p.athlete
-    where p.club=$1 and (p.athlete=$2 or p.visibility='club') and ($3::date is null or (p.taken_on,p.id)<($3,$4::uuid))
-    order by p.taken_on desc,p.id desc limit 61`,[c.id,c.athlete,marker?.date??null,marker?.id??null]);
-  const expires=+now()+5*60_000;
+  const {rows}=await db.query<PhotoRow&{at:string}>(`select ${photoFields},
+    to_char(p.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') at ${photoSource}
+    where p.club=$1 and ${visiblePhoto} and ($6::uuid is null or p.athlete=$6)
+      and ($3::date is null or (coalesce(w.local_date,p.taken_on),p.created_at,p.id)<($3,$4::timestamptz,$5::uuid))
+    order by coalesce(w.local_date,p.taken_on) desc,p.created_at desc,p.id desc limit 61`,
+    [c.id,c.athlete,marker?.date??null,marker?.at??null,marker?.id??null,member??null]);
   const last=rows[59];
-  return {items:rows.slice(0,60).map(p=>({...p,url:`/api/photo?club=${c.id}&id=${p.id}&expires=${expires}&signature=${signature(session,c,p.id,expires)}`})),
-    next:rows.length>60?Buffer.from(JSON.stringify({date:last.taken_on,id:last.id})).toString("base64url"):null};
+  return {items:signedPhotos(c,session,rows.slice(0,60).map(({at,...photo})=>{void at;return photo;})),
+    next:rows.length>60?Buffer.from(JSON.stringify({date:last.taken_on,at:last.at,id:last.id})).toString("base64url"):null};
+}
+export async function feedPhotos(c:ClubContext,session:string,ids:string[]){
+  if(!ids.length)return [];
+  const {rows}=await db.query<PhotoRow>(`select ${photoFields} ${photoSource}
+    where p.club=$1 and p.workout=any($3::uuid[]) and w.status='completed' and w.visibility='club' and ${visiblePhoto}
+    order by p.created_at,p.id`,[c.id,c.athlete,ids]);
+  return signedPhotos(c,session,rows);
+}
+export async function workoutPhotos(c:ClubContext,session:string,id:string):Promise<PhotoWorkout>{
+  const {rows:[workout]}=await db.query<Omit<PhotoWorkout,"photos">&{group_id:string|null}>(`select w.id,w.title,w.local_date::text,
+    w.volume_g,w.distance_mm,w.athlete,a.name,o.group_workout group_id from workouts w
+    join memberships m on (m.club,m.athlete)=(w.club,w.athlete) and m.status='active'
+    join athletes a on a.id=w.athlete left join occurrences o on o.id=w.occurrence
+    where w.club=$1 and w.id=$3 and ${visibleWorkout}`,[c.id,c.athlete,id]);
+  if(!workout)throw new Problem(404,"Workout not found.");
+  const {group_id,...summary}=workout;
+  const {rows}=await db.query<PhotoRow>(`select ${photoFields} ${photoSource}
+    left join occurrences o on o.id=w.occurrence
+    where p.club=$1 and p.workout is not null and ${visiblePhoto}
+      and (p.workout=$3 or (o.group_workout=$4 and w.status='completed'))
+    order by (p.workout=$3) desc,p.created_at,p.id`,[c.id,c.athlete,id,group_id]);
+  return {...summary,photos:signedPhotos(c,session,rows)};
 }
 export async function photoPixels(c:ClubContext,session:string,id:string,expires:number,sig:string){
   if(expires<+now()||!/^[a-f0-9]{64}$/.test(sig)||!timingSafeEqual(Buffer.from(sig),Buffer.from(signature(session,c,id,expires))))throw hidden();
-  const {rows:[p]}=await db.query<{pixels:Buffer}>(`select p.pixels from progress_photos p
-    join memberships m on (m.club,m.athlete)=(p.club,p.athlete) and m.status='active'
-    where p.club=$1 and p.id=$2 and (p.athlete=$3 or p.visibility='club')`,[c.id,id,c.athlete]);
+  const {rows:[p]}=await db.query<{pixels:Buffer}>(`select p.pixels ${photoSource}
+    where p.club=$1 and p.id=$3 and ${visiblePhoto}`,[c.id,c.athlete,id]);
   if(!p)throw hidden();
   return new Uint8Array(p.pixels);
 }
 export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>){
-  if(input.takenOn>local(c).toISODate()!)throw new Problem(400,"Choose a date no later than today.");
+  if(!input.workout&&input.takenOn!>local(c).toISODate()!)throw new Problem(400,"Choose a date no later than today.");
   const data=Buffer.from(input.data,"base64");
   if(data.length>photoSize)throw new Problem(413,"Photos must be 4 MB or smaller.");
   let pixels:Buffer;
@@ -55,14 +90,28 @@ export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>
     if(!format||!["jpeg","png","webp"].includes(format)||(pages??1)>1)throw new Error();
     pixels=await image.rotate().resize({width:1600,height:1600,fit:"inside",withoutEnlargement:true}).jpeg({quality:82}).toBuffer();
   }catch{throw new Problem(400,"Use a valid, non-animated JPEG, PNG or WebP image.");}
-  const {rows:[row]}=await db.query<{id:string}>(`insert into progress_photos(club,athlete,caption,taken_on,pixels)
-    values($1,$2,$3,$4,$5) returning id`,[c.id,c.athlete,input.caption,input.takenOn,pixels]);
-  return row;
+  return transaction(async client=>{
+    let takenOn=input.takenOn;
+    if(input.workout){
+      const membership=await client.query("select 1 from memberships where club=$1 and athlete=$2 and status='active' for share",[c.id,c.athlete]);
+      if(!membership.rowCount)throw hidden();
+      const {rows:[target]}=await client.query<{local_date:string}>(`select w.local_date::text from workouts w
+        where w.club=$1 and w.athlete=$2 and w.id=$3 and w.status<>'discarded' for update`,
+        [c.id,c.athlete,input.workout]);
+      if(!target)throw new Problem(404,"Workout not found.");
+      const {rows:[count]}=await client.query<{total:number}>("select count(*)::int total from progress_photos where workout=$1",[input.workout]);
+      if(count.total>=workoutPhotoLimit)throw new Problem(409,`A workout can have up to ${workoutPhotoLimit} photos.`);
+      takenOn=target.local_date;
+    }
+    const {rows:[row]}=await client.query<{id:string}>(`insert into progress_photos(club,athlete,caption,taken_on,pixels,workout)
+      values($1,$2,$3,$4,$5,$6) returning id`,[c.id,c.athlete,input.caption,takenOn,pixels,input.workout??null]);
+    return row;
+  });
 }
 export async function changePhoto(c:ClubContext,input:z.infer<typeof photoAction>){
   const result=input.visibility===null?
     await db.query("delete from progress_photos where club=$1 and athlete=$2 and id=$3",[c.id,c.athlete,input.id]):
-    await db.query("update progress_photos set visibility=$4 where club=$1 and athlete=$2 and id=$3",[c.id,c.athlete,input.id,input.visibility]);
+    await db.query("update progress_photos set visibility=$4 where club=$1 and athlete=$2 and id=$3 and workout is null",[c.id,c.athlete,input.id,input.visibility]);
   if(!result.rowCount)throw hidden();
   return {saved:true};
 }

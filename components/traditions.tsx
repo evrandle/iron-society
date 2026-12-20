@@ -172,6 +172,6 @@ export function Traditions({club,data,profile}:{club:Club;data:Dashboard;profile
       {model.memories.length?<ul>{model.memories.map(m=><li key={m.id}><Link href={`/train/session/${m.id}`}>{m.title} · {m.date}</Link></li>)}</ul>:<Empty>No completed workouts on this date yet.</Empty>}</section>
     <ShareCard club={club} history={data.history}/>
     <AnnualRecap club={club} today={model.today}/>
-    <PhotoVault club={club} today={model.today} owner={profile.id}/>
+    <PhotoVault club={club} today={model.today} owner={profile.id} members={data.members}/>
   </>;
 }
