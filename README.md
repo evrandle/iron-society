@@ -125,6 +125,8 @@ In **Design a workout** (including template editing), enter notes such as `bench
 
 To enable conversion in production, add `OPENAI_API_KEY` in the Render web service's **Environment** and ensure the associated OpenAI API project has billing enabled. Leave `IRON_LLM_MODE` unset or set it to `openai`. Optionally set `IRON_LLM_MODEL` to another Responses API model that supports strict structured output (default: `gpt-5.6-sol`). Without a key, production hides the input. Demo mode uses a deterministic local parser by default; use `IRON_LLM_MODE=fake` for nonproduction tests, or `IRON_LLM_MODE=openai` to test the provider with a key.
 
+Finished workouts also get a short recap using the same model settings. Finishing never waits for it, and the workout and its downloadable PNG card still show stats if there is no written recap. Recaps follow workout visibility and don't send private notes, photos, or partner names to the model.
+
 On conversion, the app sends the entered notes, unit preference, and relevant movement names to OpenAI, not the athlete's identity or existing results. On follow-up turns it also sends the previous conversion preview, unresolved fragments, and clarification replies. It requests no response storage and does not log prompts or provider error bodies. Original notes are limited to 2,000 characters, replies to 1,000 characters, and each conversion or clarification counts toward the limit of 20 requests per hour per athlete. Review your club's preferences on external processing before enabling it.
 
 ### Optional: log workouts by SMS with Twilio

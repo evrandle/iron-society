@@ -565,6 +565,48 @@ test("M1.4: offline sets survive browser reload and the finish operation is idem
   await fresh.close();
 });
 
+test("Finish queued during draft autosave is sent when the save completes",async({page})=>{
+  await page.context().setExtraHTTPHeaders({"X-Forwarded-For":"192.0.2.148"});
+  await auth(page.request,eli);
+  const club=await newClub(page.request);
+  const {id}=await ok<{id:string}>(mutation(page.request,"start",club,{title:"Finish during autosave",units:"imperial",
+    operation:randomUUID(),deferStart:true,exercises:[{name:"Bench press",kind:"strength",sets:1,reps:1,load:95,rest:90}]}));
+  await page.addInitScript(()=>{
+    const descriptor=Object.getOwnPropertyDescriptor(IDBTransaction.prototype,"oncomplete")!;
+    Object.defineProperty(IDBTransaction.prototype,"oncomplete",{...descriptor,set(this:IDBTransaction,callback:EventListener){
+      descriptor.set!.call(this,(event:Event)=>{
+        if(this.mode==="readwrite")setTimeout(()=>callback.call(this,event),300);
+        else callback.call(this,event);
+      });
+    }});
+  });
+  let releaseDraft!:()=>void;
+  const draftGate=new Promise<void>(resolve=>{releaseDraft=resolve;});
+  await page.route("**/api/draft?*",async route=>{
+    const response=await route.fetch();
+    await draftGate;
+    await route.fulfill({response});
+  });
+  try{
+    await page.goto(`/train/session/${id}`);
+    const autosave=page.waitForRequest(request=>request.url().includes("/api/draft?"));
+    await page.getByRole("button",{name:"Start",exact:true}).click();
+    await autosave;
+    await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
+    await page.getByRole("button",{name:"Finish workout",exact:true}).click();
+    await page.getByRole("button",{name:"Confirm Finish"}).click();
+    await expect(page.getByRole("heading",{name:"Finish queued"})).toBeVisible();
+    releaseDraft();
+    await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+    const saved=await workout(page.request,club,id);
+    expect(saved.status).toBe("completed");
+    expect(saved.draft.rows[0].done).toBe(true);
+  }finally{
+    releaseDraft();
+    if((await workout(page.request,club,id)).status==="active")await ok(mutation(page.request,"discard",club,{id}));
+  }
+});
+
 for(const choice of ["Keep my draft","Use server version"] as const)
 test(`${choice} ${choice==="Keep my draft"?"preserves":"discards"} the offline Start and Finish times after a version conflict`,async({page})=>{
   await auth(page.request,eli);

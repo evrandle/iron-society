@@ -7,6 +7,7 @@ import type { ClubContext } from "./membership";
 import type { Feed,Workout } from "../view";
 import { groupFeedRows,type FeedRow } from "../group-sessions";
 import { feedPhotos } from "./club-history";
+import { visibleRecap } from "./workout-recap";
 
 const visibleObs=`from observations o join memberships m on m.club=o.club and m.athlete=o.athlete
   join athletes a on a.id=o.athlete where o.club=$1 and m.status='active' and (o.athlete=$2 or o.visibility='club')`;
@@ -50,7 +51,7 @@ export async function feed(c:ClubContext,cursor:string|null,session:string):Prom
   )
   select p.post_id,to_char(p.at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') post_at,
     g.title group_title,g.due::text group_due,v.workout id,w.title,w.athlete,w.performed_at,w.local_date::text,w.visibility,w.volume_g,w.distance_mm,
-    a.name,a.initials,
+    a.name,a.initials,${visibleRecap} recap,
     (select count(*)::int from reactions r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.workout=w.id and r.emoji='👏') as reactions,
     exists(select 1 from reactions r where r.workout=w.id and r.athlete=$2 and r.emoji='👏') as reacted,
     (select coalesce(jsonb_agg(x order by x.created_at),'[]') from (select co.id,co.body,ca.name,co.athlete,co.created_at from comments co

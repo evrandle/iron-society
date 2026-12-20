@@ -7,12 +7,13 @@ import { clubsFor } from "./membership";
 import { phoneNumber,type SmsConfig } from "./twilio";
 import { parseWorkoutText,prescribedMovements,workoutTextAvailable } from "./workout-text";
 import { saveSmsWorkout,smsWorkoutTarget } from "./workouts";
+import type { ClubContext } from "./membership";
 
 const inboundInput=z.object({From:phoneNumber,To:phoneNumber,MessageSid:z.string().regex(/^SM[\da-f]{32}$/i),Body:z.string().trim()});
 export const smsInput=(params:URLSearchParams)=>inboundInput.safeParse(Object.fromEntries(params));
 export const smsClub=<T>(activeClubsOldestFirst:T[])=>activeClubsOldestFirst.at(-1);
 
-export async function logInboundSms(input:z.infer<typeof inboundInput>,config:SmsConfig){
+export async function logInboundSms(input:z.infer<typeof inboundInput>,config:SmsConfig,onComplete?:(club:ClubContext,id:string,version:number)=>void){
   const received=now();
   const {From:phone,To:to,MessageSid:sid,Body:text}=input;
   if(to!==config.from)return null;
@@ -38,6 +39,7 @@ export async function logInboundSms(input:z.infer<typeof inboundInput>,config:Sm
     if(!result.exercises.length)return `No results logged.${warning} Try bench 185x5x3 or run 2 mi in 18 min.`;
     const saved=await saveSmsWorkout(club,phone,sid,target,actor.units,result.exercises,actor.sharing,received);
     if(!saved)return null;
+    if(saved.version!==undefined)onComplete?.(club,saved.id,saved.version);
     return `${saved.completed?"Logged":"Added to unfinished workout:"} ${saved.added} set(s) or segment(s).${warning} Review or edit: ${new URL(`/train/session/${saved.id}`,config.origin)}`;
   }catch(error){
     if(error instanceof Problem)return `No results logged. ${error.message}`;

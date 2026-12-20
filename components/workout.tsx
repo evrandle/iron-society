@@ -9,6 +9,7 @@ import { platesFor } from "@/lib/plates";
 import { applyTextResults } from "@/lib/workout-text";
 import { WorkoutText } from "./workout-text";
 import { WorkoutPhotos } from "./workout-photos";
+import { WorkoutRecapSection } from "./workout-recap";
 import { dayLabel,Empty,formatNumber,Header,Icon,Link,NumberField,State } from "./common";
 
 export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;startRequestedAt?:string;pending?:{operation:string;visibility:Profile["sharing"];finishedAt?:string}};
@@ -145,7 +146,9 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
         await clearBlockedStart(e,snapshot.startRequestedAt);
         if(e instanceof APIError&&e.status===409) setConflict((e.details as {workout?:FullWorkout}|undefined)?.workout??null);
         if(navigator.onLine) setError((e as Error).message);
+        return;
       } finally {saving.current=false;}
+      void complete();
     },model.startRequestedAt?0:650);
     return()=>clearTimeout(timer);
   },[active,club.id,complete,conflict,id,model,offline,persist,refresh,clearBlockedStart]);
@@ -225,6 +228,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
       {!!workout.milestones?.length&&<p className="tag record"><Icon name="record" size={14}/> New personal record · {workout.milestones.join(", ").replaceAll("-"," ")}</p>}
       <div className="summary-grid"><div><b>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</b><small>Work volume</small></div><div><b>{finished}</b><small>Completed sets / segments</small></div>{summary.moving>0&&<div><b>{formatTime(summary.moving)}</b><small>Moving time · {formatNumber(fromMillimeters(summary.distance,details.units),2)} {unitD}</small></div>}</div>
       {summary.observations.map(item=><p key={`${item.metric}:${item.protocol}`}>{item.metric.replaceAll("-"," ")} · {item.protocol==="strict-v1"?item.value:`${formatNumber(fromGrams(item.value,details.units),1)} ${unit}`} {item.protocol==="estimated-v1"?"estimated max":item.protocol==="tested-v1"?"tested single":"strict reps"}</p>)}
+      {!offline&&!workout.private_provider&&<WorkoutRecapSection key={workout.version} club={club.id} id={id}/>}
       <div className="actions"><button className="button" onClick={()=>{setDate(workout.local_date);setEditing(true);}}>Edit workout</button><Link href="/calendar" className="button">Next scheduled session</Link></div></section>}
     {editing&&<section className="card card-pad form-grid"><label>Workout title<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Workout date<input type="date" value={date} max={today} onChange={e=>setDate(e.target.value)}/></label></section>}
     <section className="card card-pad sets"><div className="section-line"><div><span className="eyebrow">{active?"THE WORKING SETS":"SESSION LOG"}</span><h2>{setsHeading}</h2></div><span className="tag">{unit.toUpperCase()} / {unitD.toUpperCase()}</span></div>
@@ -255,7 +259,7 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
     {(canEdit||active)&&<section className="card card-pad workout-footer">
       <div><strong>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</strong><small>Work volume · {finished} logged</small>{active&&offlineReady&&<small aria-live="polite">{savingLocally?"Saving to this device…":"Offline logging ready"}</small>}</div>
       {canEdit&&(editing||finishing?<div className="finish-controls">{workout.private_provider?<p>Connected workouts are private.</p>:<label>Workout visibility<select value={visibility} onChange={e=>setVisibility(e.target.value as Profile["sharing"])}><option value="club">Share summary with club</option><option value="private">Only me</option></select></label>}
-       <p className="meta">Shared: workout title, volume, distance, records and attached photos. Notes and heart rate are always private.</p><div className="actions"><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div></div>:
+       <p className="meta">Shared: workout title, stats, recap, records and attached photos. Notes and heart rate are always private.</p><div className="actions"><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div></div>:
        startedAt&&<button className="button button-primary" onClick={()=>setFinishing(true)}><Icon name="check"/>Finish workout</button>)}
       <button className="text-button danger" disabled={busy||offline} title={offline?(active?"Reconnect to discard":"Reconnect to delete"):undefined} onClick={()=>{if(confirm(active?"Discard this workout and all its sets?":"Delete this workout and retract its shared records?"))void api("discard",club.id,{id}).then(async()=>{await local("delete",id);void refresh();navigate("/train");}).catch(e=>setError(e.message));}}>{active?"Discard workout":"Delete workout"}</button>
     </section>}

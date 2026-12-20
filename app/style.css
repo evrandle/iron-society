@@ -99,6 +99,12 @@ svg{flex-shrink:0;vertical-align:middle}
 .post-top span{color:var(--muted);font-size:.77rem;text-align:right}
 .post p{font-size:.9rem;margin:4px 0;overflow-wrap:anywhere}
 .post-controls{display:flex;align-items:start;gap:10px;margin-top:5px}
+.workout-recap{min-width:0;margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--surface-inset)}
+.recap-copy{margin:10px 0;padding-left:12px;border-left:2px solid var(--gold);overflow-wrap:anywhere}
+.recap-copy p:last-child{margin-bottom:0}
+.recap-copy em{color:var(--forest);font-family:var(--serif)}
+.recap-share{margin-top:8px}
+.workout-recap .actions>.recap-share{margin-top:0}
 .comment-toggle{display:flex;align-items:center;gap:4px;min-height:44px;padding:0 6px;border:0;background:none;color:var(--forest);font-size:.86rem}
 .comment-thread{max-width:32rem}
 .reaction{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);background:#faf6eb;border-radius:20px;min-height:44px;min-width:49px;padding:0 10px;font-size:.8rem}

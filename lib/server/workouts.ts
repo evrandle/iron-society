@@ -8,6 +8,7 @@ import { detachCandidate } from "./connections";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
 import { insertPlacement,partnersInput,resolveDesign,todayFor,workoutDesignInput } from "./plans";
+import { workoutAIProvider } from "./workout-ai";
 
 export const startInput=z.object({operation:uuid,occurrence:uuid.optional(), date:date.optional(),title:z.string().trim().min(1).max(100),exercises:exercises.optional(),design:workoutDesignInput.optional(),partners:partnersInput,deferStart:z.boolean().optional(),units});
 export const draftInput=z.object({id:uuid,version:z.number().int().positive(),draft,startedAt:z.iso.datetime().optional()});
@@ -175,9 +176,11 @@ async function finishInTransaction(client:PoolClient,c:ClubContext,input:z.infer
     const day=dateInput??(!row.started_at&&!row.log_date?DateTime.fromJSDate(startedAt,{zone:row.timezone}).toISODate():row.local_date);
     const finished=new Date(Math.min(+received,Math.max(+startedAt,confirmed)));
     const {rows:[saved]}=await client.query(`update workouts set status='completed', finished_at=coalesce(finished_at,$2),
-      visibility=$3,draft=$4,note=$5,volume_g=$6,distance_mm=$7,version=version+1,title=$8,performed_at=$9,local_date=$10,started_at=$11 where id=$1
+      visibility=$3,draft=$4,note=$5,volume_g=$6,distance_mm=$7,version=version+1,title=$8,performed_at=$9,local_date=$10,started_at=$11,
+      recap=null,recap_dependencies='[]',recap_job=null,recap_requested_at=case when $12 then clock_timestamp() end where id=$1
       returning id,version,visibility,volume_g,distance_mm,started_at,finished_at,local_date::text,occurrence`,
-      [row.id,finished,input.visibility,JSON.stringify(input.draft),input.draft.note,volume.volume,volume.distance,"title" in input?input.title:row.title,when,day,startedAt]);
+      [row.id,finished,input.visibility,JSON.stringify(input.draft),input.draft.note,volume.volume,volume.distance,"title" in input?input.title:row.title,when,day,startedAt,
+        !row.private_provider&&!!workoutAIProvider()]);
     await rebuild(client,c,input,volume,when);
     await client.query("insert into outbox(club,source,kind,dedupe_key) values($1,$2,$3,$4)",[c.id,row.id,kind,`${row.id}:${saved.version}`]);
     const result={...saved,milestones:await milestones(client,row.id)};
@@ -238,8 +241,11 @@ export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,targe
     const {rows:[row]}=await client.query<{id:string;version:number}>(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,log_date,started_at)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,null) returning id,version`,[c.id,c.athlete,current.kind==="planned"?current.id:null,
       current.kind==="planned"?current.title:"Texted workout",received,day,c.timezone,JSON.stringify(updated),day]);
-    if(current.kind==="new")await finishInTransaction(client,c,{...row,draft:updated,visibility,operation:crypto.randomUUID()},false,received,true);
-    return {id:row.id,added,completed:current.kind==="new"};
+    if(current.kind==="new"){
+      const completed=await finishInTransaction(client,c,{...row,draft:updated,visibility,operation:crypto.randomUUID()},false,received,true);
+      return {id:row.id,added,completed:true,version:completed.version as number};
+    }
+    return {id:row.id,added,completed:false};
   });
 }
 export async function discardWorkout(c:ClubContext,id:string) {
