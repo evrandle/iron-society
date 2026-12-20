@@ -190,7 +190,7 @@ async function run(request:NextRequest) {
     } else {
       switch(action) {
         case "workout-text": {
-          const input=textInput.parse(await boundedJSON(request,13000,"Workout notes are too long."));
+          const input=textInput.parse(await boundedJSON(request,128*1024,"Workout notes and clarification are too long."));
           await throttle(`workout-text:${actor.id}`,20,3600000);
           const workout=input.mode==="log"?await ownWorkout(c,input.workout):null;
           return reply(await parseWorkoutText(input,actor.units,prescribedMovements(workout?.draft.rows??[])));
