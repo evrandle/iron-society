@@ -80,8 +80,8 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     expect(completed.local_date).toBe(DateTime.fromISO(completed.performed_at,{zone:"Pacific/Honolulu"}).toISODate());
     expect(completed.draft.rows.filter(row=>row.done)).toHaveLength(3);
     expect(await (await send("bench 185x5x3; unclear <&",{sid})).text()).not.toContain("<Message>");
-    const discardElsewhere=()=>page.request.post(`${url}/api/discard?club=${otherClub}`,{data:{id:running.id}});
-    expect((await discardElsewhere()).status()).toBe(200);
+    const discard=(clubId:string,id:string)=>page.request.post(`${url}/api/discard?club=${clubId}`,{data:{id}});
+    expect((await discard(otherClub,running.id)).status()).toBe(200);
     const draftResponse=await page.request.post(`${url}/api/start?club=${club}`,{data:{
       operation:randomUUID(),title:"Draft for SMS",units:"imperial",deferStart:true,
       exercises:[{name:"Bench press",kind:"strength",sets:2,reps:5}]
@@ -92,7 +92,7 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     expect(await load(draft.id)).toMatchObject({status:"active",started_at:null,draft:{rows:[
       {exercise:"Bench press",done:true,load:155},{exercise:"Bench press",done:false},{exercise:"Barbell row",done:true,load:95}
     ]}});
-    expect((await page.request.post(`${url}/api/discard?club=${club}`,{data:{id:draft.id}})).status()).toBe(200);
+    expect((await discard(club,draft.id)).status()).toBe(200);
     const placed=await page.request.post(`${url}/api/place-workout?club=${club}`,{data:{
       due:completed.local_date,source:{name:"Planned for SMS",exercises:[{name:"Bench press",kind:"strength",sets:2,reps:5}]}
     }});
@@ -107,7 +107,7 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     expect(await load(plannedId)).toMatchObject({status:"active",started_at:null,occurrence:planned.id,draft:{rows:[
       {exercise:"Bench press",done:true,load:165},{exercise:"Bench press",done:false}
     ]}});
-    expect((await page.request.post(`${url}/api/discard?club=${otherClub}`,{data:{id:nextRunning.id}})).status()).toBe(200);
+    expect((await discard(otherClub,nextRunning.id)).status()).toBe(200);
     await region.getByRole("button",{name:"Remove phone number"}).press("Enter");
     await expect(region.getByLabel("Phone number")).toBeVisible();
     expect(await (await send("bench 185x5")).text()).toContain("Add and verify your number");
@@ -127,6 +127,6 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
       expect(started.status()).toBe(200);
       expect(await started.json()).toMatchObject({local_date:beforeReview.local_date,occurrence:planned.id});
       expect((await load(plannedId)).performed_at).toBe(beforeReview.performed_at);
-    }finally{reviewer.kill();}
+    }finally{reviewer.kill();await discard(club,plannedId);}
   }finally{server.kill();}
 });
