@@ -109,13 +109,13 @@ async function visibleWorkout(c:ClubContext,id:string,card=false){
           and (w.visibility='private' or (p.visibility='club' and (p.workout is null or b.visibility='club')))
         order by p.value desc limit 1
       ) previous where o.workout=w.id and o.value>previous.value and o.protocol in ('estimated-v1','tested-v1','strict-v1')
-        and (w.visibility='private' or o.visibility='club')
+        and (w.visibility='private' or o.visibility='club') and o.metric=any($5::text[])
       order by o.metric limit 4) end records,
     ${visibleRecap} recap,coalesce(w.recap_requested_at>clock_timestamp()-interval '1 minute',false) pending
     from workouts w join athletes a on a.id=w.athlete
     join memberships owner on (owner.club,owner.athlete)=(w.club,w.athlete) and owner.status='active'
     join memberships viewer on (viewer.club,viewer.athlete)=(w.club,$2) and viewer.status='active'
-    where w.id=$1 and w.club=$3 and w.status='completed' and (w.athlete=$2 or w.visibility='club')`,[id,c.athlete,c.id,card]);
+    where w.id=$1 and w.club=$3 and w.status='completed' and (w.athlete=$2 or w.visibility='club')`,[id,c.athlete,c.id,card,[...movements.keys()]]);
   if(!w)throw new Problem(404,"Workout not found.");
   return w;
 }

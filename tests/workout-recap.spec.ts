@@ -1,5 +1,6 @@
 import { expect,test,type APIRequestContext,type APIResponse } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import sharp from "sharp";
 import type { FullWorkout,RecapView } from "../lib/view";
 
@@ -110,5 +111,26 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     await read(post(owner,"discard",{id:privateWorkout.id}));
     const afterDiscard=await read<typeof exported>(owner.get(`/api/export?club=${club}`));
     expect(afterDiscard.workouts.find(workout=>workout.id===privateWorkout.id)).toMatchObject({status:"discarded",recap:null});
+
+    const card=async()=>{
+      const response=await get(guest,"workout-recap-card",present.id);
+      expect(response.status()).toBe(200);
+      return response.body();
+    };
+    const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+    await db.connect();
+    try{
+      const addRecords=(metrics:string[])=>db.query(`insert into observations(club,athlete,workout,metric,protocol,attempt,value,performed_at,visibility,source)
+        select w.club,w.athlete,case when is_best then w.id end,metric,'estimated-v1','best',case when is_best then 100 else 50 end,
+          case when is_best then w.performed_at else w.performed_at-interval '1 day' end,'club','manual'
+        from workouts w cross join unnest($2::text[]) metric cross join (values (true),(false)) as attempts(is_best) where w.id=$1`,
+      [present.id,metrics]);
+      const noBadge=await card();
+      await addRecords(["back-squat"]);
+      const visibleBadge=await card();
+      expect(visibleBadge.equals(noBadge)).toBe(false);
+      await addRecords(["a-custom","aa-custom","aaa-custom","aaaa-custom"]);
+      expect((await card()).equals(visibleBadge)).toBe(true);
+    }finally{await db.end();}
   }finally{await guestContext.close();}
 });
