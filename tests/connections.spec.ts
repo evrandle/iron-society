@@ -3,7 +3,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import pg from "pg";
+import sharp from "sharp";
 import { autoMapping } from "../lib/csv";
+import type { PhotoPage } from "../lib/server/club-history";
 import type { ConnectionsView } from "../lib/server/connections";
 import type { Dashboard,FullWorkout,WorkoutHistory } from "../lib/view";
 
@@ -210,8 +212,14 @@ test("Apple Health token scopes, replay and revoke are enforced without device h
   const history=()=>read<WorkoutHistory>(get("workout-history"));
   expect((await history()).items).toHaveLength(1);
   expect((await history()).items[0]).toMatchObject({title:"Apple Health · Run",visibility:"private"});
+  const workout=(await history()).items[0].id;
+  const image=await sharp({create:{width:2,height:2,channels:3,background:"#123b30"}}).jpeg().toBuffer();
+  const photo=await read<{id:string}>(post("upload-photo",{workout,data:image.toString("base64")}));
   await read(sync(token,{scope:"workouts",workouts:[],deleted:[payload.workouts[0].id]}));
   expect((await history()).items).toHaveLength(0);
+  const vault=await read<PhotoPage>(get("progress-photos"));
+  expect(vault.items).toMatchObject([{id:photo.id,workout:null,visibility:"private"}]);
+  expect((await request.get(vault.items[0].url)).status()).toBe(200);
   await read(sync(token,payload));
   expect((await history()).items).toHaveLength(0);
   const replacement=await read<{code:string}>(post("apple-pair-code",{}));
