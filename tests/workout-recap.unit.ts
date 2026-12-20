@@ -1,5 +1,5 @@
 import { afterEach,expect,it,vi } from "vitest";
-import { generateWorkoutRecap,recapFacts } from "../lib/server/workout-recap";
+import { cardHighlights,generateWorkoutRecap,recapFacts } from "../lib/server/workout-recap";
 import { blankRow,draft } from "../lib/training";
 
 const bench={...blankRow({name:"Bench press",kind:"strength",sets:1,reps:5,load:100,rest:90}),done:true};
@@ -25,9 +25,20 @@ it("produces contextual fake copy and keeps stats available without a configured
   expect(await generateWorkoutRecap(facts,fetcher)).toMatchObject({
     analysis:expect.stringContaining("700 lb"),quips:[expect.stringContaining("bench press")]
   });
+  expect((await generateWorkoutRecap({...facts,workout:{...workout,volume:4625}},fetcher))?.analysis).toContain("4,625 lb");
   vi.stubEnv("IRON_DEPLOYMENT","production");
   expect(await generateWorkoutRecap(facts,fetcher)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
+});
+it("groups matching work sets and cardio, skipping warmups and private free text",()=>{
+  const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
+  const rows=[...Array.from({length:5},()=>({...bench,id:crypto.randomUUID(),load:185})),run,
+    {...bench,id:crypto.randomUUID(),type:"warmup",load:50},
+    {...bench,id:crypto.randomUUID(),exercise:"Private custom label",load:70},
+    {...bench,id:crypto.randomUUID(),load:200,done:false}];
+  expect(cardHighlights(draft.parse({units:"imperial",rows}))).toEqual([
+    {name:"Bench press",detail:"5×5 @ 185 lb"},{name:"Strength work",detail:"1×5 @ 70 lb"},{name:"Run",detail:"3 mi · 27:00"}
+  ]);
 });
 it("shares the workout model override and falls back on a provider error or malformed recap",async()=>{
   vi.stubEnv("IRON_LLM_MODE","openai");

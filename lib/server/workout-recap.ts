@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fromGrams,fromMillimeters } from "../domain";
+import { formatTime,fromGrams,fromMillimeters } from "../domain";
 import { draft,liftMetric,standards,strengthMovements,type Draft,type Metric } from "../training";
 import type { RecapView,WorkoutRecap } from "../view";
 import { summarize } from "../workout-math";
@@ -13,7 +13,8 @@ const output=z.strictObject({
   quips:z.array(z.string().trim().min(1).max(100)).min(1).max(2)
 });
 const outputSchema=z.toJSONSchema(output);
-const movements=new Set([...strengthMovements,"Run","Walk","Bike","Row","Swim",...Object.values(standards).filter(s=>s.type==="time").map(s=>s.name)].map(liftMetric));
+const movements=new Map([...strengthMovements,"Run","Walk","Bike","Row","Swim",...Object.values(standards).filter(s=>s.type==="time").map(s=>s.name)].map(name=>[liftMetric(name),name]));
+export const recapNumber=(n:number)=>n.toLocaleString("en-US",{maximumFractionDigits:2});
 const round=(n:number)=>Math.round(n*100)/100;
 export function recapStats(input:Draft){
   const {volume,distance,moving}=summarize(input);
@@ -31,6 +32,26 @@ export function recapFacts(input:Draft){
   }
   return {...recapStats(input),movements:[...groups.values()].slice(0,24)};
 }
+export function cardHighlights(input:Draft){
+  const metric=input.units==="metric";
+  const groups=new Map<string,{name:string;count:number;reps:number|null;load:number|null;seconds:number;distance:number}>();
+  for(const row of input.rows){
+    if(!row.done||row.type==="warmup")continue;
+    const name=movements.get(liftMetric(row.exercise))??(row.kind==="cardio"?"Cardio":"Strength work");
+    const key=JSON.stringify([name,row.kind,row.kind==="strength"?row.reps:null,row.kind==="strength"?row.load:null]);
+    const group=groups.get(key)??{name,count:0,reps:row.kind==="strength"?row.reps:null,load:row.kind==="strength"?row.load:null,seconds:0,distance:0};
+    group.count++;
+    if(row.kind==="cardio"){group.seconds+=row.seconds??0;group.distance+=row.distance??0;}
+    groups.set(key,group);
+  }
+  const ranked=[...groups.values()].sort((a,b)=>b.count-a.count||(b.load??0)-(a.load??0)||b.seconds-a.seconds);
+  const names=new Set<string>();
+  const distinct=ranked.filter(group=>!names.has(group.name)&&names.add(group.name));
+  return [...distinct,...ranked.filter(group=>!distinct.includes(group))].slice(0,4).map(({name,count,reps,load,seconds,distance})=>({
+    name,detail:reps!==null?`${count}×${reps}${load?` @ ${recapNumber(load)} ${metric?"kg":"lb"}`:""}`:
+      [count>1?`${count} segments`:"",distance?`${recapNumber(distance)} ${metric?"km":"mi"}`:"",seconds?formatTime(seconds):""].filter(Boolean).join(" · ")
+  }));
+}
 type Facts={
   workout:ReturnType<typeof recapFacts>;units:{load:string;distance:string};
   recent:{volume:number;distance:number}[];records:{movement:string;protocol:string}[];partners:number
@@ -41,9 +62,9 @@ export async function generateWorkoutRecap(facts:Facts,fetcher=fetch):Promise<Wo
   if(provider==="fake"){
     const {workout,units,recent,records,partners}=facts;
     const main=workout.movements[0]?.movement.replaceAll("-"," ")??"training";
-    const result=workout.volume?` with ${workout.volume} ${units.load} of work volume`:workout.movingSeconds?` with ${workout.movingSeconds} seconds of movement`:"";
+    const result=workout.volume?` with ${recapNumber(workout.volume)} ${units.load} of work volume`:workout.movingSeconds?` with ${recapNumber(workout.movingSeconds)} seconds of movement`:"";
     const detail=records[0]?` New best on ${records[0].movement.replaceAll("-"," ")}.`:recent[0]&&recent[0].volume&&workout.volume?
-      ` The previous session logged ${recent[0].volume} ${units.load}.`:partners?` ${partners} training partner${partners===1?"":"s"} logged a session too.`:"";
+      ` The previous session logged ${recapNumber(recent[0].volume)} ${units.load}.`:partners?` ${partners} training partner${partners===1?"":"s"} logged a session too.`:"";
     return {analysis:`Logged ${workout.completed} sets or segments${result}.${detail}`,quips:[`The ${main} made it onto the clubhouse ledger. No paperwork required.`]};
   }
   try{
@@ -66,12 +87,31 @@ export const visibleRecap=`case when not exists (
       and (b.visibility='club' or (w.visibility='private' and b.athlete=w.athlete)))
 ) then w.recap end`;
 
-async function visibleWorkout(c:ClubContext,id:string){
-  const {rows:[w]}=await db.query<RecapWorkout>(`select w.id,w.athlete,w.visibility,w.status,w.private_provider,w.title,w.local_date::text,w.draft,
+async function visibleWorkout(c:ClubContext,id:string,card=false){
+  const {rows:[w]}=await db.query<RecapWorkout&{name:string;partners:string[]|null;records:string[]|null}>(`select w.id,w.athlete,w.visibility,w.status,w.private_provider,w.title,w.local_date::text,w.draft,
+    a.name,
+    case when $4 then array(select pa.name from occurrences own_occurrence
+      join occurrences po on po.group_workout=own_occurrence.group_workout and po.club=w.club
+      join workouts pw on pw.occurrence=po.id
+      join memberships pm on (pm.club,pm.athlete)=(pw.club,pw.athlete) and pm.status='active'
+      join athletes pa on pa.id=pw.athlete
+      where own_occurrence.id=w.occurrence and pw.athlete<>w.athlete and pw.status='completed'
+        and pw.visibility='club' and pw.private_provider is null order by pa.name,pa.id limit 3) end partners,
+    case when $4 then array(select distinct o.metric from observations o
+      cross join lateral (
+        select p.value from observations p left join workouts b on b.id=p.workout
+        where (p.club,p.athlete,p.metric,p.protocol)=(o.club,o.athlete,o.metric,o.protocol)
+          and p.performed_at<o.performed_at and (p.workout is null or (b.status='completed' and b.private_provider is null))
+          and (w.visibility='private' or (p.visibility='club' and (p.workout is null or b.visibility='club')))
+        order by p.value desc limit 1
+      ) previous where o.workout=w.id and o.value>previous.value and o.protocol in ('estimated-v1','tested-v1','strict-v1')
+        and (w.visibility='private' or o.visibility='club')
+      order by o.metric limit 4) end records,
     ${visibleRecap} recap,coalesce(w.recap_requested_at>clock_timestamp()-interval '1 minute',false) pending
-    from workouts w join memberships owner on (owner.club,owner.athlete)=(w.club,w.athlete) and owner.status='active'
+    from workouts w join athletes a on a.id=w.athlete
+    join memberships owner on (owner.club,owner.athlete)=(w.club,w.athlete) and owner.status='active'
     join memberships viewer on (viewer.club,viewer.athlete)=(w.club,$2) and viewer.status='active'
-    where w.id=$1 and w.club=$3 and w.status='completed' and (w.athlete=$2 or w.visibility='club')`,[id,c.athlete,c.id]);
+    where w.id=$1 and w.club=$3 and w.status='completed' and (w.athlete=$2 or w.visibility='club')`,[id,c.athlete,c.id,card]);
   if(!w)throw new Problem(404,"Workout not found.");
   return w;
 }
@@ -81,11 +121,13 @@ export async function workoutRecap(c:ClubContext,id:string):Promise<RecapView>{
   return {recap:w.recap,pending:owner&&w.pending,canRegenerate:owner&&!w.private_provider&&!!workoutAIProvider()};
 }
 export async function workoutRecapCard(c:ClubContext,id:string){
-  const w=await visibleWorkout(c,id);
+  const w=await visibleWorkout(c,id,true);
   if(w.private_provider)throw new Problem(404,"Workout not found.");
   const input=draft.parse(w.draft);
-  const date=w.local_date;
-  return {title:w.title,date,stats:recapStats(input),units:input.units,recap:w.recap};
+  return {title:w.title,date:w.local_date,name:w.name,partners:w.partners??[],records:(w.records??[]).flatMap(metric=>{
+    const label=movements.get(metric);
+    return label?[label]:[];
+  }),highlights:cardHighlights(input),stats:recapStats(input),units:input.units,recap:w.recap};
 }
 export async function requestWorkoutRecap(c:ClubContext,id:string){
   const w=await visibleWorkout(c,id);

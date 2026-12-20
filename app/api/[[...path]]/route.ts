@@ -174,7 +174,7 @@ async function run(request:NextRequest) {
       if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor"),uuid.optional().parse(query.get("member")??undefined)));
       if(action==="workout-photos") return reply(await workoutPhotos(c,session!,uuid.parse(query.get("id"))));
       if(action==="workout-recap") return reply(await workoutRecap(c,uuid.parse(query.get("id"))));
-      if(action==="workout-recap-card") return renderWorkoutCard(await workoutRecapCard(c,uuid.parse(query.get("id"))));
+      if(action==="workout-recap-card") return await renderWorkoutCard(await workoutRecapCard(c,uuid.parse(query.get("id"))));
       if(action==="photo"){
         const id=uuid.parse(query.get("id")),etag=`"${id}"`;
         const cached=request.headers.get("if-none-match")?.split(",").some(tag=>{

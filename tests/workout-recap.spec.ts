@@ -57,7 +57,9 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     expect((await download).suggestedFilename()).toBe("iron-society-workout.png");
     const png=await get(guest,"workout-recap-card",present.id);
     expect(png.headers()["cache-control"]).toBe("private, no-store");
-    expect(await sharp(await png.body()).metadata()).toMatchObject({format:"png",width:1000,height:820});
+    const image=await sharp(await png.body()).metadata();
+    expect(image).toMatchObject({format:"png",width:1000});
+    expect(image.height).toBeLessThan(820);
     await page.evaluate(()=>{
       Object.defineProperty(navigator,"canShare",{value:({files}:ShareData)=>files?.[0].type==="image/png"});
       Object.defineProperty(navigator,"share",{value:async({files}:ShareData)=>{
@@ -88,7 +90,9 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     expect(exported.workouts.find(workout=>workout.id===present.id)).toMatchObject({recap:null});
     expect(JSON.stringify(exported)).not.toContain("recap_dependencies");
     const statsCard=await get(guest,"workout-recap-card",present.id);
-    expect(await sharp(await statsCard.body()).metadata()).toMatchObject({format:"png",height:560});
+    const fallback=await sharp(await statsCard.body()).metadata();
+    expect(fallback).toMatchObject({format:"png",width:1000});
+    expect(fallback.height).toBeLessThan(image.height!);
     await page.reload();
     await expect(page.getByText("No written recap available.",{exact:false})).toBeVisible();
     const requested=page.waitForResponse(response=>response.url().includes("/api/workout-recap?")&&response.request().method()==="POST");
