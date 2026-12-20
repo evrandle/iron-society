@@ -42,5 +42,17 @@ for(const viewport of [{width:1440,height:1000,slug:"desktop",athlete:"Alex Morg
     await page.getByRole("button",{name:"Discard workout",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Train",exact:true})).toBeVisible();
     await capture("train");
+    if(viewport.slug==="phone"){
+      await page.addStyleTag({content:"html { font-size: 32px; }"});
+      const tabs=await page.locator(".tabs button").evaluateAll(buttons=>buttons.map(button=>{
+        const range=document.createRange();
+        range.selectNodeContents(button);
+        const {left,right,top}=button.getBoundingClientRect();
+        return {left,right,top,contained:Array.from(range.getClientRects()).every(rect=>rect.left>=left&&rect.right<=right)};
+      }));
+      expect(tabs).toHaveLength(4);
+      expect(new Set(tabs.map(tab=>tab.top)).size).toBeGreaterThan(1);
+      expect(tabs.every(tab=>tab.contained&&tab.left>=0&&tab.right<=viewport.width)).toBe(true);
+    }
   });
 }
