@@ -10,6 +10,14 @@ for(const viewport of [{width:1440,height:1000,slug:"desktop",athlete:"Alex Morg
       if(folder)await page.screenshot({path:join(folder,`${name}-${viewport.slug}.png`),animations:"disabled",fullPage:name==="calendar"});
     };
     await page.goto("/home");
+    if(viewport.slug==="phone"){
+      const alex=page.getByRole("button",{name:"Alex Morgan"});
+      const bea=page.getByRole("button",{name:"Bea Santos"});
+      await expect(alex).toBeVisible();
+      const first=await alex.boundingBox(),second=await bea.boundingBox();
+      expect(first?.y).toBe(second?.y);
+      expect(first?.width).toBe(second?.width);
+    }
     await page.getByRole("button",{name:viewport.athlete}).click();
     await expect(page.getByRole("heading",{name:`Welcome back, ${viewport.athlete.split(" ")[0]}.`})).toBeVisible();
     await expect(page.getByText("DEMO MODE",{exact:true})).toBeVisible();
@@ -33,5 +41,6 @@ for(const viewport of [{width:1440,height:1000,slug:"desktop",athlete:"Alex Morg
     page.once("dialog",dialog=>void dialog.accept());
     await page.getByRole("button",{name:"Discard workout",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Train",exact:true})).toBeVisible();
+    await capture("train");
   });
 }

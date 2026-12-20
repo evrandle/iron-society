@@ -79,11 +79,11 @@ export function Home({data,club,profile,action,start}:Shared&{club:Club}){
       <p>{today?.prescription?today.prescription.exercises.map(item=>item.name).join(" · "):"A little better than yesterday. Pick a template or log your own session."}</p>
       {data.running?<Link href={`/train/session/${data.running.id}`} className="button button-gold"><Icon name="train"/>Resume workout <Icon name="arrow" size={15}/></Link>:
        <div className="actions"><Link href="/design" className="button button-gold"><Icon name="plus"/>Start workout <Icon name="arrow" size={15}/></Link>
-       {today&&<button className="button button-gold" onClick={()=>void start(today.title,today.id).catch(e=>setError(e.message))}>Start scheduled workout</button>}</div>}
+       {today&&<button className="button button-hero-secondary" onClick={()=>void start(today.title,today.id).catch(e=>setError(e.message))}>Start scheduled workout</button>}</div>}
       </div>
     </section>
     {error&&<p className="error" role="alert">{error}</p>}
-    <div className="section-line"><div><span className="eyebrow">THE CLUB IN NUMBERS</span><h2>This week</h2></div><span className="meta">{club.name} · Club-visible only</span></div>
+    <div className="section-line weekly-heading"><div><span className="eyebrow">THE CLUB IN NUMBERS</span><h2>This week</h2></div><span className="meta">{club.name} · Club-visible only</span></div>
     <div className="stat-grid">
       {[["check",`${data.totals.linked} / ${data.totals.planned}`,"Planned sessions completed"],["train",lifting,profile.units==="metric"?"Kilograms lifted":"Pounds lifted"],["progress",distance,profile.units==="metric"?"Kilometers run":"Miles run"],["record",data.totals.prs,"Personal records"]].map(([icon,amount,label])=><div className="card stat" key={icon}><Icon name={String(icon)}/><strong>{amount}</strong><span>{label}</span></div>)}
     </div>
@@ -151,7 +151,7 @@ function MeetupWorkout({data,workout}:{data:Dashboard;workout?:Meetup["workout"]
   </select></label>;
 }
 function MeetupCard({meetup,data,profile,action,onError}:{meetup:Meetup;data:Dashboard;profile:Profile;action:Action;onError:(message:string)=>void}){
-  return <section className="card-pad" aria-label={meetup.title}>
+  return <section className="meetup-card" aria-label={meetup.title}>
     <div className="section-line"><div><h3>{meetup.title}</h3><p className="meta">{dayLabel(meetup.due)} · {meetup.host} · {meetup.attending} going</p></div>
       {meetup.due>=data.today&&<div className="actions">{[true,false].map(attending=><button key={String(attending)} className="button" aria-pressed={meetup.my_rsvp===attending}
         onClick={()=>void action("rsvp",{id:meetup.id,attending}).catch(e=>onError(e.message))}>{attending?"Going":"Can’t go"}</button>)}</div>}</div>
