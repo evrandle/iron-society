@@ -171,9 +171,16 @@ async function run(request:NextRequest) {
       if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
       if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor"),uuid.optional().parse(query.get("member")??undefined)));
       if(action==="workout-photos") return reply(await workoutPhotos(c,session!,uuid.parse(query.get("id"))));
-      if(action==="photo") return new NextResponse(await photoPixels(c,session!,uuid.parse(query.get("id")),
-        z.coerce.number().int().positive().parse(query.get("expires")),query.get("signature")??""),
-        {headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
+      if(action==="photo"){
+        const id=uuid.parse(query.get("id")),etag=`"${id}"`;
+        const cached=request.headers.get("if-none-match")?.split(",").some(tag=>{
+          const value=tag.trim();
+          return value==="*"||value.replace(/^W\//,"")===etag;
+        })??false;
+        const pixels=await photoPixels(c,session!,id,z.coerce.number().int().positive().parse(query.get("expires")),query.get("signature")??"",cached);
+        return new NextResponse(pixels,{status:cached?304:200,headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-cache",
+          "ETag":etag,"Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
+      }
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>

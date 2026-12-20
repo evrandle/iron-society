@@ -30,8 +30,12 @@ const photoSource=`from progress_photos p
   join athletes a on a.id=p.athlete left join workouts w on w.id=p.workout`;
 const visibleWorkout=`w.status<>'discarded' and (w.athlete=$2 or (w.status='completed' and w.visibility='club'))`;
 const visiblePhoto=`((p.workout is null and (p.athlete=$2 or p.visibility='club')) or (${visibleWorkout}))`;
+export function photoLinkExpiration(time: number){
+  const hour=60*60_000;
+  return (Math.floor(time/hour)+2)*hour;
+}
 function signedPhotos(c:ClubContext,session:string,rows:PhotoRow[]):WorkoutPhoto[]{
-  const expires=+now()+5*60_000;
+  const expires=photoLinkExpiration(+now());
   return rows.map(p=>({...p,url:`/api/photo?club=${c.id}&id=${p.id}&expires=${expires}&signature=${signature(session,c,p.id,expires)}`}));
 }
 export async function progressPhotos(c:ClubContext,session:string,cursor:string|null,member?:string){
@@ -72,12 +76,12 @@ export async function workoutPhotos(c:ClubContext,session:string,id:string):Prom
     order by (p.workout=$3) desc,p.created_at,p.id`,[c.id,c.athlete,id,group_id]);
   return {...summary,photos:signedPhotos(c,session,rows)};
 }
-export async function photoPixels(c:ClubContext,session:string,id:string,expires:number,sig:string){
+export async function photoPixels(c:ClubContext,session:string,id:string,expires:number,sig:string,cached:boolean){
   if(expires<+now()||!/^[a-f0-9]{64}$/.test(sig)||!timingSafeEqual(Buffer.from(sig),Buffer.from(signature(session,c,id,expires))))throw hidden();
-  const {rows:[p]}=await db.query<{pixels:Buffer}>(`select p.pixels ${photoSource}
-    where p.club=$1 and p.id=$3 and ${visiblePhoto}`,[c.id,c.athlete,id]);
+  const {rows:[p]}=await db.query<{pixels:Buffer|null}>(`select case when not $4::boolean then p.pixels end pixels ${photoSource}
+    where p.club=$1 and p.id=$3 and ${visiblePhoto}`,[c.id,c.athlete,id,cached]);
   if(!p)throw hidden();
-  return new Uint8Array(p.pixels);
+  return p.pixels?new Uint8Array(p.pixels):null;
 }
 export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>){
   if(!input.workout&&input.takenOn!>local(c).toISODate()!)throw new Problem(400,"Choose a date no later than today.");

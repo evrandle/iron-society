@@ -75,7 +75,7 @@ test("team dispute, private recap and signed photo vault, and installable quick 
     expect((await post(owner,"change-photo",{id:photo,visibility:"club"})).status()).toBe(404);
     const ownPixels=await other.get(owned.url);
     expect(ownPixels.ok()).toBe(true);
-    expect(ownPixels.headers()["cache-control"]).toContain("no-store");
+    expect(ownPixels.headers()["cache-control"]).toBe("private, no-cache");
     expect((await sharp(await ownPixels.body()).metadata()).exif).toBeUndefined();
     await read(post(other,"change-photo",{id:photo,visibility:"club"}));
     const {items:[clubPhoto]}=await read<PhotoPage>(get(owner,"progress-photos"));

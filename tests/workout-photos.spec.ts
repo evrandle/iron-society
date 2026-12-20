@@ -72,7 +72,10 @@ test("workout photos resize on upload and follow group, feed and vault privacy",
     const visibleFeed=async()=> (await read<Feed>(get(owner,"feed"))).items.find(item=>item.group)!.group!.results.flatMap(r=>r.photos??[]);
     expect((await visibleFeed()).map(p=>p.id)).toEqual(expect.arrayContaining([minePhoto.id,partnerPhoto.id]));
     const sharedPartner=(await visibleFeed()).find(p=>p.id===partnerPhoto.id)!;
-    expect((await owner.get(sharedPartner.url)).status()).toBe(200);
+    const image=await owner.get(sharedPartner.url);
+    expect(image.status()).toBe(200);
+    const cached={headers:{"If-None-Match":image.headers().etag}};
+    expect((await owner.get(sharedPartner.url,cached)).status()).toBe(304);
 
     await guestPage.goto(`/home/club/${club}`);
     await guestPage.getByRole("navigation",{name:"Mobile navigation"}).getByRole("link",{name:"Compete",exact:true}).press("Enter");
@@ -89,6 +92,7 @@ test("workout photos resize on upload and follow group, feed and vault privacy",
 
     await read(post(guest,"edit",{...savedPartner,visibility:"private",operation:randomUUID()}));
     expect((await owner.get(sharedPartner.url)).status()).toBe(404);
+    expect((await owner.get(sharedPartner.url,cached)).status()).toBe(404);
     expect((await galleries(owner,partner.id)).status()).toBe(404);
     expect((await read<PhotoWorkout>(galleries(owner,mine.id))).photos.map(p=>p.id)).toEqual([minePhoto.id]);
     expect((await visibleFeed()).map(p=>p.id)).toEqual([minePhoto.id]);
