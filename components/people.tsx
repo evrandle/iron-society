@@ -6,6 +6,7 @@ import { formatTime,fromGrams } from "@/lib/domain";
 import { benchmarkProtocols,standards,type Metric } from "@/lib/training";
 import type { Action,Club,Dashboard,Goal,Observation,Profile,SmsSettings } from "@/lib/view";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,State,value } from "./common";
+import { LegalLinks } from "./legal";
 const weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete,sms}:{profile:Profile;club?:Club;action?:Action;onProfile:()=>Promise<unknown>;signOut:()=>Promise<void>;onLeave?:()=>Promise<void>;onDelete?:()=>Promise<void>;sms?:SmsSettings|null}){
   const [error,setError]=useState("");
@@ -39,7 +40,8 @@ function WorkoutSms({settings,refresh}:{settings:SmsSettings;refresh:()=>Promise
   const [challenge,setChallenge]=useState("");
   return <section className="card card-pad"><h2>Log workouts by text</h2>
     {settings.available?<p>Verify your number, then text your results to <a href={`sms:${settings.to}`}>{settings.to}</a>, for example: <strong>bench 185x5x3</strong>.</p>:<p>Workout texting is temporarily unavailable.</p>}
-    <p className="meta">Texts use your most recently joined club. Twilio delivers the message and the workout parser may send the notes to OpenAI. Finished logs use your default workout visibility. Message and data rates may apply. Reply HELP for help or STOP to opt out.</p>
+    <p className="meta">Texts log workouts for your most recently joined club. Finished logs use your default workout visibility. Twilio delivers texts and OpenAI parses workout notes.</p>
+    <p className="meta">By selecting Send verification text, you agree to receive verification codes and replies to workouts you log by text from Iron Society. Message frequency varies. Msg &amp; data rates may apply. Reply HELP for help or STOP to cancel. <LegalLinks/></p>
     {settings.phone?<><p>Verified number: {settings.phone}</p>
       <Form label="Remove phone number" submit={async()=>{await api("sms-remove",undefined,{});setChallenge("");await refresh();}}/>
     </>:challenge?<Form key="verify" label="Verify phone number" submit={async d=>{

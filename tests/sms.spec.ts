@@ -41,6 +41,8 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     await page.getByRole("button",{name:"More",exact:true}).press("Enter");
     await page.getByRole("link",{name:"Settings",exact:true}).press("Enter");
     const region=page.locator("section").filter({has:page.getByRole("heading",{name:"Log workouts by text"})});
+    await expect(region.getByRole("link",{name:"Privacy Policy"})).toHaveAttribute("href","/privacy");
+    await expect(region.getByRole("link",{name:"Terms of Service"})).toHaveAttribute("href","/terms");
     await region.getByLabel("Phone number").fill(phone);
     await region.getByRole("button",{name:"Send verification text"}).press("Enter");
     const verification=region.getByLabel("Verification code");
