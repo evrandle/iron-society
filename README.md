@@ -127,6 +127,14 @@ To enable conversion in production, add `OPENAI_API_KEY` in the Render web servi
 
 On conversion, the app sends the entered notes, unit preference, and relevant movement names to OpenAI, not the athlete's identity or existing results. It requests no response storage and does not log prompts or provider error bodies. Entries are limited to 2,000 characters and 20 requests per hour per athlete. Review your club's preferences on external processing before enabling it.
 
+### Optional: log workouts by SMS with Twilio
+
+1. In the web service environment, set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` (an SMS-capable Twilio number in E.164 format). The API key sends verification codes; the Account Auth Token verifies incoming requests. SMS also requires plain-text workout conversion to be enabled.
+2. In Twilio, configure incoming messages to use **HTTP POST** to exactly `https://<public-host>/api/sms/inbound` (no query string or trailing slash). The host must match `IRON_PUBLIC_URL` or, by default, `RENDER_EXTERNAL_URL`. Configure Twilio opt-out handling and satisfy applicable sender registration and messaging consent requirements before enabling real delivery.
+3. Members link their number in **Settings → Log workouts by text** and verify the six-digit code. Text results such as `bench 185x5x3; run 2 mi in 18 min`. The app uses the most recently joined active club, preferring its running workout, then its latest open draft, then a workout planned for today. Planned and open workouts stay unfinished for review; other texts create a completed workout for today in the club timezone using the member's default visibility. Reply HELP for help and STOP to opt out.
+
+Without configured credentials in production, the Settings controls are hidden. In nonproduction, set `IRON_SMS_MODE=fake` (also the demo default); verification codes appear in the server log without phone numbers. The fake adapter uses `+12025550100` and the test Auth Token `iron-demo-sms` unless overridden; it never contacts Twilio. Set `IRON_PUBLIC_URL` to your local origin when not using port 3100. Text conversion shares the in-app 20-per-hour limit; Iron Society does not log SMS bodies or full sender numbers.
+
 ## Engineering choices and production checklist
 
 - The app uses Next.js App Router, strict TypeScript, React, CSS, PostgreSQL, Zod, IndexedDB, Vitest and Playwright. A private PostgreSQL server replaces Supabase locally, and plain CSS replaces Tailwind. Database access stays behind authenticated server endpoints; the service database role must never be available to browsers. Tables enable default-deny RLS for unprivileged SQL connections. The server service role owns the tables and explicitly authorizes requests.

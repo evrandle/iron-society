@@ -4,10 +4,11 @@ import { DateTime } from "luxon";
 import { api } from "@/lib/client";
 import { formatTime,fromGrams } from "@/lib/domain";
 import { benchmarkProtocols,standards,type Metric } from "@/lib/training";
-import type { Action,Club,Dashboard,Goal,Observation,Profile } from "@/lib/view";
+import type { Action,Club,Dashboard,Goal,Observation,Profile,SmsSettings } from "@/lib/view";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,State,value } from "./common";
+import { LegalLinks } from "./legal";
 const weekdays=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
-export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete}:{profile:Profile;club?:Club;action?:Action;onProfile:()=>Promise<unknown>;signOut:()=>Promise<void>;onLeave?:()=>Promise<void>;onDelete?:()=>Promise<void>}){
+export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete,sms}:{profile:Profile;club?:Club;action?:Action;onProfile:()=>Promise<unknown>;signOut:()=>Promise<void>;onLeave?:()=>Promise<void>;onDelete?:()=>Promise<void>;sms?:SmsSettings|null}){
   const [error,setError]=useState("");
   return <><section className={club?"card card-pad":""}><h2>{profile.onboarded?"Your profile":"Member profile"}</h2>
     <Form className="form profile-form" label={profile.onboarded?"Save profile":"Continue"} success="Profile saved." submit={async d=>{
@@ -21,6 +22,7 @@ export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete
       <label className="checkline"><input type="checkbox" name="share" defaultChecked={profile.sharing==="club"||!profile.onboarded}/>Share future workouts, tests, and goals with my club by default</label>
       <p className="meta"><Icon name="lock" size={15}/> Shared summaries show your display name and training totals, not your notes or heart-rate data. You can change visibility per workout.</p>
     </Form></section>
+    {sms&&(sms.available||sms.phone)&&<WorkoutSms settings={sms} refresh={onProfile}/>}
     {club&&<section className="card card-pad"><h2>Account and data</h2><p className="meta">{profile.email}</p><div className="actions">
       <button className="button" onClick={()=>void api("export",club.id).then(result=>{const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="iron-society.json";a.click();URL.revokeObjectURL(url);}).catch(e=>setError(e.message))}>Export my data</button>
       <button className="button" onClick={()=>void signOut().catch(e=>setError(e.message))}>Sign out</button>
@@ -34,6 +36,26 @@ export function Settings({profile,club,action,onProfile,signOut,onLeave,onDelete
     </details>}
   </>;
 }
+function WorkoutSms({settings,refresh}:{settings:SmsSettings;refresh:()=>Promise<unknown>}){
+  const [challenge,setChallenge]=useState("");
+  return <section className="card card-pad"><h2>Log workouts by text</h2>
+    {settings.available?<p>Verify your number, then text your results to <a href={`sms:${settings.to}`}>{settings.to}</a>, for example: <strong>bench 185x5x3</strong>.</p>:<p>Workout texting is temporarily unavailable.</p>}
+    <p className="meta">Texts log workouts for your most recently joined club. Finished logs use your default workout visibility. Twilio delivers texts and OpenAI parses workout notes.</p>
+    <p className="meta">By selecting Send verification text, you agree to receive verification codes and replies to workouts you log by text from Iron Society. Message frequency varies. Msg &amp; data rates may apply. Reply HELP for help or STOP to cancel. <LegalLinks/></p>
+    {settings.phone?<><p>Verified number: {settings.phone}</p>
+      <Form label="Remove phone number" submit={async()=>{await api("sms-remove",undefined,{});setChallenge("");await refresh();}}/>
+    </>:challenge?<Form key="verify" label="Verify phone number" submit={async d=>{
+      await api("sms-verify",undefined,{challenge,code:value(d,"code")});setChallenge("");await refresh();
+    }}>
+      <label>Verification code<input ref={focusSmsCode} name="code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}"/></label>
+      {settings.sandbox&&<p className="meta">The demo verification code is in the server log.</p>}
+      <button type="button" className="button" onClick={()=>setChallenge("")}>Use another number or resend</button>
+    </Form>:<Form key="request" label="Send verification text" submit={async d=>{
+      const result=await api<{challenge:string}>("sms-request",undefined,{phone:value(d,"phone")});setChallenge(result.challenge);
+    }}><label>Phone number<input name="phone" type="tel" autoComplete="tel" required maxLength={16} placeholder="+12025550123"/></label></Form>}
+  </section>;
+}
+const focusSmsCode=(input:HTMLInputElement|null)=>input?.focus();
 export function Clubhouse({data,club,profile,member,action,recordsOnly=false}:{data:Dashboard;club:Club;profile:Profile;member?:string;action:Action;recordsOnly?:boolean}){
   const [invite,setInvite]=useState<{id:string;url:string;delivery?:"sent"|"failed"}|null>(null),[error,setError]=useState(""),[copyStatus,setCopyStatus]=useState("");
   const inviteEntry=data.invites.find(item=>item.id===invite?.id);

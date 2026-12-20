@@ -1,4 +1,5 @@
 "use client";
+import { Badge,LegalLinks } from "./legal";
 import { useCallback,useEffect,useRef,useState } from "react";
 import { usePathname } from "next/navigation";
 import { DateTime } from "luxon";
@@ -156,7 +157,7 @@ export default function Society(){
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
          selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
          selected==="club"?<Clubhouse key={club.id} data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
-         selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
+         selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} sms={boot.sms} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
          selected==="compete"?<Competition key={club.id} club={club} data={data} profile={profile} action={action}/>:
          selected==="coaching"?<Coaching key={club.id} club={club} today={data.today} kind={path.split("/")[3]} id={path.split("/")[4]} refresh={refresh}/>:
          selected==="connections"?<Connections key={club.id} club={club.id} refresh={refresh}/>:
@@ -169,7 +170,6 @@ export default function Society(){
     <nav className="bottomnav" aria-label="Mobile navigation">{links.slice(0,4).map(([url,label])=><Link key={url} active={selected===url} href={`/${url}`}><Icon name={url}/>{label}</Link>)}<button aria-expanded={more} onClick={()=>setMore(!more)}><Icon name={more?"close":"more"}/>More</button></nav>
   </div>;
 }
-function Badge(){return <svg viewBox="0 0 40 47" width="40" height="47" aria-hidden><path d="M2 2h36v23c0 9-8 15-18 20C10 40 2 34 2 25z" fill="none" stroke="currentColor" strokeWidth="1.2"/><text x="20" y="25" fill="currentColor" textAnchor="middle" fontFamily="Georgia, serif" fontWeight="700" fontSize="19">IS</text><path d="M8 31h24m-20-4v8m4-9v10m8-10v10m4-9v8" stroke="currentColor" strokeWidth="1.15"/></svg>;}
 function Gate({children}:{children:React.ReactNode}){return <main className="auth"><div className="auth-brand"><Badge/><div>IRON SOCIETY<small>PRIVATE ATHLETIC CLUB</small></div></div><section className="card auth-card">{children}</section></main>;}
 function SignIn({boot,signedIn}:{boot:Bootstrap;signedIn:()=>Promise<unknown>}){
   const [email,setEmail]=useState(""),[delivery,setDelivery]=useState<boolean|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
@@ -182,7 +182,8 @@ function SignIn({boot,signedIn}:{boot:Bootstrap;signedIn:()=>Promise<unknown>}){
       }}>Use a code I already have</button>}</Form>:<Form label="Verify and sign in" submit={async d=>{await api("verify",undefined,{email,code:value(d,"code")});await signedIn();}}>
       <p>{boot.sandbox?`A sandbox code for ${email} is in the server log.`:delivery===null?`Enter your sign-in code for ${email}.`:delivery?`Check ${email} for your sign-in code.`:`We couldn't confirm delivery. Check ${email} or enter a code you already received.`}</p><label>Verification code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required/></label><button type="button" className="button" onClick={()=>setEmail("")}>Use another email</button></Form>)}
     {boot.demo&&<div className="demo-picker"><span className="eyebrow">DEMO MODE · FICTIONAL ACCOUNTS</span><div>{boot.demoAthletes.map(athlete=><button className="button" key={athlete.email} disabled={busy} onClick={()=>void demo(athlete.email)}>{athlete.name}</button>)}</div></div>}
-    {!boot.demo&&!boot.emailLogin&&<State title="Sign-in unavailable"><p>Ask your club owner to enable email delivery.</p></State>}{error&&<p role="alert" className="error">{error}</p>}</>;
+    {!boot.demo&&!boot.emailLogin&&<State title="Sign-in unavailable"><p>Ask your club owner to enable email delivery.</p></State>}{error&&<p role="alert" className="error">{error}</p>}
+    <footer className="meta"><LegalLinks/></footer></>;
 }
 function Invite({token,boot,signedIn,switchAccount,accept}:{token:string;boot:Bootstrap;signedIn:()=>Promise<unknown>;switchAccount:()=>Promise<void>;accept:()=>Promise<void>}) {
   const actorId=boot.actor?.id;

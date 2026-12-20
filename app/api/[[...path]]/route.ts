@@ -11,7 +11,7 @@ import { acceptInvite, clubFor, clubInput, clubsFor, createClub, createInvite, e
 import { copyOccurrence, deleteTemplate, favoriteTemplate, groupInput, groupWorkoutInput, joinPlan, moveInput, moveOccurrence, placementInput, placementPartnersInput, placeWorkout, planInput, planMeetup, publishPlan, removePlacement, rsvp, saveTemplate, setMeetupWorkout, skipOccurrence, templateInput, todayFor, updatePlacementPartners, votePlan } from "@/lib/server/plans";
 import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDraft, saveFinished, startInput, startWorkout, workoutClub } from "@/lib/server/workouts";
 import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
-import { date,uuid,type SetRow } from "@/lib/training";
+import { date,uuid } from "@/lib/training";
 import { addClubEvent,changeClubEvent,clubTraditions,eventInput,eventsAction,shareInput,shareWorkoutCard } from "@/lib/server/traditions";
 import { annualRecap,changePhoto,photoAction,photoInput,photoPixels,photoSize,progressPhotos,recapShare,recapShareCard,recapYear,uploadPhoto } from "@/lib/server/club-history";
 import { timingSafeEqual } from "node:crypto";
@@ -19,7 +19,9 @@ import { askCoaching,askInput,coaching,coachingEvidence,coachingFeedback,coachin
 import { approvalInput,approveCoachingPlan,builderInput,previewCoachingPlan } from "@/lib/server/coaching-plan";
 import { beginStrava,changeConnection,completeStrava,connectionAction,connections,createConnectionState,healthInput,pairHealth,pairingInput,queueStrava,reviewActivity,reviewInput,runConnectionJobs,stravaCallback,syncHealth } from "@/lib/server/connections";
 import { stravaEvent } from "@/lib/server/strava";
-import { parseWorkoutText,textInput,workoutTextAvailable } from "@/lib/server/workout-text";
+import { parseWorkoutText,prescribedMovements,textInput,workoutTextAvailable } from "@/lib/server/workout-text";
+import { phoneNumber,smsConfig } from "@/lib/server/twilio";
+import { removeSmsPhone,requestSmsCode,smsPhone,verifySmsCode } from "@/lib/server/sms-phones";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
@@ -116,11 +118,20 @@ async function run(request:NextRequest) {
     const actor=await viewer(session);
     if(!post && action==="bootstrap") {
       const {id,name,initials,units,timezone,days,sharing,onboarded,email}=actor??{};
+      const sms=actor?smsConfig():undefined;
       return reply({demo:process.env.IRON_DEMO==="1",demoAthletes:process.env.IRON_DEMO==="1"?demoAthletes:[],
         sandbox:process.env.IRON_EMAIL_MODE==="sandbox",emailLogin:emailLoginAvailable(),workoutText:!!actor&&workoutTextAvailable(),actor:actor?{id,name,initials,units,timezone,days,sharing,onboarded,email}:null,
+        sms:sms?{to:sms.from,phone:await smsPhone(actor.id),sandbox:sms.mode==="fake",available:workoutTextAvailable()}:null,
         clubs:actor?await clubsFor(actor.id):[]});
     }
     if(!actor) throw new Problem(401,"Sign in to continue.");
+    if(post&&["sms-request","sms-verify","sms-remove"].includes(action)){
+      if(action==="sms-remove")return reply(await removeSmsPhone(actor.id));
+      const config=smsConfig();
+      if(!config||!workoutTextAvailable()||!actor.onboarded)throw new Problem(503,"Workout texting is unavailable.");
+      if(action==="sms-request")return reply(await requestSmsCode(actor.id,phoneNumber.parse(body?.phone),config));
+      return reply(await verifySmsCode(actor.id,uuid.parse(body?.challenge),z.string().regex(/^\d{6}$/,"Enter the six-digit code.").parse(body?.code),config));
+    }
     if(!post&&action==="strava-callback"){
       const result=await completeStrava(actor.id,stravaCallback.parse(Object.fromEntries(query)));
       const response=NextResponse.redirect(new URL(`/connections?strava=${result.status}`,request.url),303);
@@ -171,9 +182,7 @@ async function run(request:NextRequest) {
           const input=textInput.parse(await boundedJSON(request,13000,"Workout notes are too long."));
           await throttle(`workout-text:${actor.id}`,20,3600000);
           const workout=input.mode==="log"?await ownWorkout(c,input.workout):null;
-          const rows:SetRow[]=workout?.draft.rows??[];
-          const prescribed=[...new Map(rows.map(row=>[row.exercise+":"+row.kind,{name:row.exercise,kind:row.kind}])).values()];
-          return reply(await parseWorkoutText(input,actor.units,prescribed));
+          return reply(await parseWorkoutText(input,actor.units,prescribedMovements(workout?.draft.rows??[])));
         }
         case "strava-connect":
           await throttle(`connection:${actor.id}`,20,3600000);

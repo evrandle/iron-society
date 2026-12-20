@@ -1,8 +1,9 @@
 import { DateTime } from "luxon";
 import { z } from "zod";
 import type { PoolClient } from "pg";
-import { date,draft,exercises,prepare,sharing,units,uuid } from "../training";
+import { date,draft,exercises,prepare,sharing,units,uuid,type Draft,type Exercise } from "../training";
 import { summarize } from "../workout-math";
+import { applyTextResults } from "../workout-text";
 import { detachCandidate } from "./connections";
 import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
@@ -56,11 +57,12 @@ export async function workoutClub(athlete:string,id:string) {
   if(!row)throw new Problem(404,"Workout not found.");
   return row.club as string;
 }
-async function scheduledOccurrence(client:PoolClient,c:ClubContext,id:string){
-  const {rows:[plan]}=await client.query(`select o.* from occurrences o where o.id=$1 and o.club=$2 and o.athlete=$3 and o.status='scheduled'
+const availableOccurrence=`o.status='scheduled'
     and (o.group_workout is null or exists(select 1 from group_workouts g join group_rsvps r on r.group_workout=g.id
       join memberships m on (m.club,m.athlete)=(g.club,g.host) and m.status='active'
-      where g.id=o.group_workout and g.workout is not null and r.athlete=o.athlete and r.attending))`,[id,c.id,c.athlete]);
+      where g.id=o.group_workout and g.workout is not null and r.athlete=o.athlete and r.attending))`;
+async function scheduledOccurrence(client:PoolClient,c:ClubContext,id:string){
+  const {rows:[plan]}=await client.query(`select o.* from occurrences o where o.id=$1 and o.club=$2 and o.athlete=$3 and ${availableOccurrence}`,[id,c.id,c.athlete]);
   return plan;
 }
 async function startTime(client:PoolClient,c:ClubContext,row:{id:string;started_at:Date|null;occurrence:string|null},requested?:string){
@@ -148,6 +150,10 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
   const received=now();
   return transaction(async(client)=>{
     await serialize(client,c);
+    return finishInTransaction(client,c,input,edit,received);
+  });
+}
+async function finishInTransaction(client:PoolClient,c:ClubContext,input:z.infer<typeof finishInput>|z.infer<typeof editInput>,edit:boolean,received:Date,instant=false) {
     const kind=edit?"edit":"finish";
     const old=await receipt(client,c,input.operation,kind);
     if(old) return old;
@@ -160,7 +166,7 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     const dateInput="date" in input?input.date:undefined;
     if(dateInput&&dateInput>DateTime.fromJSDate(now(),{zone:row.timezone}).toISODate()!) throw new Problem(400,"Workout date cannot be in the future.");
     const confirmed="finishedAt" in input&&input.finishedAt?Date.parse(input.finishedAt):+received;
-    const startedAt=await startTime(client,c,row,edit?undefined:input.startedAt);
+    const startedAt=instant?received:await startTime(client,c,row,edit?undefined:input.startedAt);
     if(!startedAt)throw new Problem(400,"Start the workout before finishing it.");
     const when=!row.started_at&&!row.log_date?startedAt:dateInput&&dateInput!==row.local_date?DateTime.fromISO(dateInput,{zone:row.timezone}).set({hour:12}).toJSDate():row.performed_at;
     const day=dateInput??(!row.started_at&&!row.log_date?DateTime.fromJSDate(startedAt,{zone:row.timezone}).toISODate():row.local_date);
@@ -174,6 +180,63 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     const result={...saved,milestones:await milestones(client,row.id)};
     await remember(client,c,input.operation,kind,result);
     return result;
+}
+
+type SmsTarget =
+  | {kind:"workout";id:string;version:number;draft:Draft}
+  | {kind:"planned";id:string;version:number;title:string;draft:Draft}
+  | {kind:"new";draft:Draft};
+
+export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],received:Date,client:Pick<PoolClient,"query">=db):Promise<SmsTarget>{
+  const {rows:[workout]}=await client.query<{id:string;version:number;draft:Draft}>(
+    `select id,version,draft from workouts where club=$1 and athlete=$2 and status='active'
+      order by started_at desc nulls last, performed_at desc, id limit 1`,[c.id,c.athlete]);
+  if(workout)return {kind:"workout",...workout};
+  const {rows:[plan]}=await client.query<{id:string;version:number;title:string;prescription:{units:Draft["units"];exercises:Exercise[]}}>(
+    `select o.id,o.title,o.version,o.prescription from occurrences o
+      where o.club=$1 and o.athlete=$2 and o.due=$3 and ${availableOccurrence}
+      and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')
+      order by o.id limit 1`,[c.id,c.athlete,DateTime.fromJSDate(received,{zone:c.timezone}).toISODate()]);
+  return plan?{kind:"planned",id:plan.id,title:plan.title,version:plan.version,draft:prepare(plan.prescription.exercises,plan.prescription.units)}
+    :{kind:"new",draft:prepare([],units)};
+}
+
+export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,target:SmsTarget,units:Draft["units"],entries:Exercise[],visibility:"club"|"private",received:Date){
+  return transaction(async client=>{
+    await serialize(client,c);
+    const {rowCount}=await client.query(`select 1 from sms_phones p join memberships m on m.athlete=p.athlete
+      where p.athlete=$1 and p.phone=$2 and m.club=$3 and m.status='active' for share of m`,[c.athlete,phone,c.id]);
+    if(!rowCount)throw new Problem(409,"Your phone or club changed. Check Settings before texting again.");
+    const recorded=await client.query("insert into sms_receipts(sid,athlete) values($1,$2) on conflict do nothing",[sid,c.athlete]);
+    if(!recorded.rowCount)return null;
+    const current=await smsWorkoutTarget(c,units,received,client);
+    if(current.kind!==target.kind||(current.kind!=="new"&&target.kind!=="new"&&(current.id!==target.id||current.version!==target.version)))
+      throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
+    const day=DateTime.fromJSDate(received,{zone:c.timezone}).toISODate();
+    let rows:Draft["rows"];
+    try{rows=applyTextResults(current.draft.rows,entries,units,current.draft.units);}
+    catch{throw new Problem(400,"These results didn't fit the workout. Try fewer sets or review it in Train.");}
+    const updated=draft.parse({...current.draft,rows});
+    const added=rows.filter(row=>row.done).length-current.draft.rows.filter(row=>row.done).length;
+    if(current.kind==="workout"){
+      const row=await loadOwn(client,c,current.id);
+      if(row.status!=="active"||row.version!==current.version)throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
+      if(row.occurrence&&!row.started_at&&!row.log_date){
+        await client.query("update workouts set draft=$2,performed_at=$3,local_date=$4,log_date=$4,version=version+1 where id=$1",
+          [row.id,JSON.stringify(updated),received,day]);
+      }else await client.query("update workouts set draft=$2,version=version+1 where id=$1",[row.id,JSON.stringify(updated)]);
+      return {id:row.id as string,added,completed:false};
+    }
+    if(current.kind==="planned"){
+      const {rows:[plan]}=await client.query(`select o.id from occurrences o where o.id=$1 and o.version=$2 and o.due=$3 and ${availableOccurrence} for update`,
+        [current.id,current.version,day]);
+      if(!plan)throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
+    }
+    const {rows:[row]}=await client.query<{id:string;version:number}>(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,log_date,started_at)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,null) returning id,version`,[c.id,c.athlete,current.kind==="planned"?current.id:null,
+      current.kind==="planned"?current.title:"Texted workout",received,day,c.timezone,JSON.stringify(updated),day]);
+    if(current.kind==="new")await finishInTransaction(client,c,{...row,draft:updated,visibility,operation:crypto.randomUUID()},false,received,true);
+    return {id:row.id,added,completed:current.kind==="new"};
   });
 }
 export async function discardWorkout(c:ClubContext,id:string) {

@@ -33,6 +33,16 @@ services:
         sync: false
       - key: IRON_LLM_MODE
         sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
       - key: IRON_CONNECTION_KEY
         sync: false
       - key: IRON_COACH_JOB_TOKEN
