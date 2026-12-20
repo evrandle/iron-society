@@ -21,9 +21,17 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     await page.setViewportSize({width:360,height:800});
     const post=(action:string,data:unknown)=>page.request.post(`${url}/api/${action}`,{data,headers:{"X-Forwarded-For":"192.0.2.31"}});
     expect((await post("demo-login",{email:"eli@iron.example"})).status()).toBe(200);
-    const created=await post("create-club",{name:`SMS Club ${randomUUID().slice(0,8)}`,timezone:"Pacific/Honolulu"});
-    expect(created.status()).toBe(200);
-    const {id:club}=await created.json() as {id:string};
+    const openClub=async(name:string)=>{
+      const created=await post("create-club",{name:`${name} ${randomUUID().slice(0,8)}`,timezone:"Pacific/Honolulu"});
+      expect(created.status()).toBe(200);
+      return (await created.json() as {id:string}).id;
+    };
+    const otherClub=await openClub("Other SMS Club");
+    const club=await openClub("SMS Club");
+    const startElsewhere=()=>page.request.post(`${url}/api/start?club=${otherClub}`,{data:{
+      operation:randomUUID(),title:"Running in another club",units:"imperial",
+      exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5}]
+    }});
     const send=async(body:string,{from=phone,sid="SM"+randomBytes(16).toString("hex"),valid=true}={})=>{
       const form={Body:body,From:from,MessageSid:sid,To:to};
       const signed=origin+"/api/sms/inbound"+Object.entries(form).map(([key,value])=>key+value).join("");
@@ -54,6 +62,9 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     await verification.press("Enter");
     await expect(region).toContainText("Verified number: •••• 0183");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    const runningResponse=await startElsewhere();
+    expect(runningResponse.status()).toBe(200);
+    const running=await runningResponse.json() as {id:string};
     const sid="SM"+randomBytes(16).toString("hex");
     const response=await send("bench 185x5x3; unclear <&",{sid});
     expect(response.status()).toBe(200);
@@ -65,9 +76,12 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     const {actor}=await (await page.request.get(url+"/api/bootstrap")).json() as Bootstrap;
     const completed=await load(id);
     expect(completed).toMatchObject({status:"completed",visibility:actor?.sharing});
+    expect(completed).toMatchObject({started_at:completed.performed_at,finished_at:completed.performed_at});
     expect(completed.local_date).toBe(DateTime.fromISO(completed.performed_at,{zone:"Pacific/Honolulu"}).toISODate());
     expect(completed.draft.rows.filter(row=>row.done)).toHaveLength(3);
     expect(await (await send("bench 185x5x3; unclear <&",{sid})).text()).not.toContain("<Message>");
+    const discardElsewhere=()=>page.request.post(`${url}/api/discard?club=${otherClub}`,{data:{id:running.id}});
+    expect((await discardElsewhere()).status()).toBe(200);
     const draftResponse=await page.request.post(`${url}/api/start?club=${club}`,{data:{
       operation:randomUUID(),title:"Draft for SMS",units:"imperial",deferStart:true,
       exercises:[{name:"Bench press",kind:"strength",sets:2,reps:5}]
@@ -84,12 +98,16 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     }});
     expect(placed.status()).toBe(200);
     const planned=await placed.json() as {id:string};
+    const nextRunningResponse=await startElsewhere();
+    expect(nextRunningResponse.status()).toBe(200);
+    const nextRunning=await nextRunningResponse.json() as {id:string};
     const plannedMessage=await (await send("bench 165x5")).text();
     expect(plannedMessage).toContain("Added to unfinished workout: 1 set(s)");
     const plannedId=plannedMessage.match(/\/train\/session\/([\w-]+)/)![1];
-    expect(await load(plannedId)).toMatchObject({status:"active",occurrence:planned.id,draft:{rows:[
+    expect(await load(plannedId)).toMatchObject({status:"active",started_at:null,occurrence:planned.id,draft:{rows:[
       {exercise:"Bench press",done:true,load:165},{exercise:"Bench press",done:false}
     ]}});
+    expect((await page.request.post(`${url}/api/discard?club=${otherClub}`,{data:{id:nextRunning.id}})).status()).toBe(200);
     await region.getByRole("button",{name:"Remove phone number"}).press("Enter");
     await expect(region.getByLabel("Phone number")).toBeVisible();
     expect(await (await send("bench 185x5")).text()).toContain("Add and verify your number");

@@ -232,8 +232,8 @@ export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,targe
         [current.id,current.version,day]);
       if(!plan)throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
     }
-    const {rows:[row]}=await client.query<{id:string;version:number}>(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,log_date)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,version`,[c.id,c.athlete,current.kind==="planned"?current.id:null,
+    const {rows:[row]}=await client.query<{id:string;version:number}>(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,log_date,started_at)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,null) returning id,version`,[c.id,c.athlete,current.kind==="planned"?current.id:null,
       current.kind==="planned"?current.title:"Texted workout",received,day,c.timezone,JSON.stringify(updated),day]);
     if(current.kind==="new")await finishInTransaction(client,c,{...row,draft:updated,visibility,operation:crypto.randomUUID()},false,received,true);
     return {id:row.id,added,completed:current.kind==="new"};
