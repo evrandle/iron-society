@@ -1,10 +1,22 @@
 import { createHmac,randomInt,randomUUID,timingSafeEqual } from "node:crypto";
+import type { PoolClient } from "pg";
 import { throttle } from "./auth";
 import { db,now,Problem,transaction } from "./db";
 import { sendSmsCode,type SmsConfig } from "./twilio";
 
 const codeDigest=(key:string,id:string,code:string)=>createHmac("sha256",key).update(`${id}:${code}`).digest();
 const mask=(phone:string)=>`•••• ${phone.slice(-4)}`;
+
+export async function clearSmsPhone(client:PoolClient,athlete:string){
+  await client.query("delete from sms_challenges where athlete=$1",[athlete]);
+  await client.query("delete from sms_phones where athlete=$1",[athlete]);
+}
+
+async function requireSmsMembership(client:PoolClient,athlete:string){
+  await client.query("select id from athletes where id=$1 for update",[athlete]);
+  if(!(await client.query("select 1 from memberships where athlete=$1 and status='active'",[athlete])).rowCount)
+    throw new Problem(403,"Join a club before linking a phone.");
+}
 
 export async function smsPhone(athlete:string){
   const {rows:[row]}=await db.query<{phone:string}>("select phone from sms_phones where athlete=$1",[athlete]);
@@ -16,7 +28,7 @@ export async function requestSmsCode(athlete:string,phone:string,config:SmsConfi
   await throttle(`sms-recipient:${phone}`,5,3600000);
   const id=randomUUID(),code=String(randomInt(1000000)).padStart(6,"0");
   await transaction(async client=>{
-    await client.query("select id from athletes where id=$1 for update",[athlete]);
+    await requireSmsMembership(client,athlete);
     if((await client.query("select 1 from sms_phones where athlete=$1",[athlete])).rowCount)
       throw new Problem(409,"Remove your current number before adding another.");
     await client.query(`insert into sms_challenges(athlete,id,phone,digest,expires_at) values($1,$2,$3,$4,$5)
@@ -33,7 +45,7 @@ export async function requestSmsCode(athlete:string,phone:string,config:SmsConfi
 export async function verifySmsCode(athlete:string,id:string,code:string,config:SmsConfig){
   await throttle(`sms-verify:${athlete}`,12,3600000);
   const result=await transaction(async client=>{
-    await client.query("select id from athletes where id=$1 for update",[athlete]);
+    await requireSmsMembership(client,athlete);
     const {rows:[row]}=await client.query<{phone:string;digest:string;expires_at:Date;attempts:number}>(`select phone,digest,expires_at,attempts
       from sms_challenges where athlete=$1 and id=$2 for update`,[athlete,id]);
     if(!row||row.attempts>=5||+row.expires_at<=+now())return null;
@@ -53,8 +65,7 @@ export async function verifySmsCode(athlete:string,id:string,code:string,config:
 export async function removeSmsPhone(athlete:string){
   await transaction(async client=>{
     await client.query("select id from athletes where id=$1 for update",[athlete]);
-    await client.query("delete from sms_challenges where athlete=$1",[athlete]);
-    await client.query("delete from sms_phones where athlete=$1",[athlete]);
+    await clearSmsPhone(client,athlete);
   });
   return {phone:null};
 }

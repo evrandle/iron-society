@@ -1,8 +1,10 @@
 import { z } from "zod";
+import type { PoolClient } from "pg";
 import { stopMemberConnections } from "./connections";
 import { db, now, Problem, transaction } from "./db";
 import { digest, throttle, token } from "./auth";
 import { deliverInvite } from "./email";
+import { clearSmsPhone } from "./sms-phones";
 import { sharing, units, uuid } from "../training";
 import type { InvitationPreview } from "../view";
 
@@ -78,6 +80,15 @@ export async function revokeInvite(context:ClubContext,id:string) {
   if(context.role==="member") throw new Problem(403,"Only an owner or commissioner can revoke invitations.");
   await db.query("update invites set revoked_at=$3 where id=$1 and club=$2 and accepted_by is null",[id,context.id,now()]);
 }
+async function removeMembership(client:PoolClient,club:string,athlete:string){
+  await client.query("select id from athletes where id=$1 for update",[athlete]);
+  await client.query("update memberships set status='removed',role='member' where club=$1 and athlete=$2",[club,athlete]);
+  if(!(await client.query("select 1 from memberships where athlete=$1 and status='active'",[athlete])).rowCount)
+    await clearSmsPhone(client,athlete);
+  await stopMemberConnections(client,club,athlete);
+  await client.query("update workouts set status='discarded' where club=$1 and athlete=$2 and status='active'",[club,athlete]);
+  await client.query("update invites set revoked_at=$3 where club=$1 and inviter=$2 and accepted_by is null and revoked_at is null",[club,athlete,now()]);
+}
 export async function manageMember(context:ClubContext,input:z.infer<typeof membershipInput>) {
   if(context.role!=="owner" || input.athlete===context.athlete) throw new Problem(403,"Only the owner can manage another member.");
   return transaction(async(client)=>{
@@ -88,10 +99,7 @@ export async function manageMember(context:ClubContext,input:z.infer<typeof memb
       await client.query("update memberships set role='commissioner' where club=$1 and athlete=$2",[context.id,context.athlete]);
       await client.query("update memberships set role='owner' where club=$1 and athlete=$2",[context.id,input.athlete]);
     } else if(input.operation==="remove") {
-      await client.query("update memberships set status='removed',role='member' where club=$1 and athlete=$2",[context.id,input.athlete]);
-      await stopMemberConnections(client,context.id,input.athlete);
-      await client.query("update workouts set status='discarded' where club=$1 and athlete=$2 and status='active'",[context.id,input.athlete]);
-      await client.query("update invites set revoked_at=$3 where club=$1 and inviter=$2 and accepted_by is null and revoked_at is null",[context.id,input.athlete,now()]);
+      await removeMembership(client,context.id,input.athlete);
     } else {
       await client.query("update memberships set role=$3 where club=$1 and athlete=$2",[context.id,input.athlete,input.operation]);
     }
@@ -103,10 +111,7 @@ export async function leaveClub(c:ClubContext) {
     const {rows:[current]}=await client.query("select role from memberships where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]);
     if(!current)return;
     if(current.role==="owner")throw new Problem(409,"Transfer ownership before leaving.");
-    await client.query("update memberships set status='removed',role='member' where club=$1 and athlete=$2",[c.id,c.athlete]);
-    await stopMemberConnections(client,c.id,c.athlete);
-    await client.query("update workouts set status='discarded' where club=$1 and athlete=$2 and status='active'",[c.id,c.athlete]);
-    await client.query("update invites set revoked_at=$3 where club=$1 and inviter=$2 and accepted_by is null and revoked_at is null",[c.id,c.athlete,now()]);
+    await removeMembership(client,c.id,c.athlete);
   });
 }
 export async function eraseAccount(athlete:string,address:string) {
@@ -124,7 +129,8 @@ export async function eraseAccount(athlete:string,address:string) {
     await client.query("delete from training_connections where athlete=$1",[athlete]);
     await client.query(`update coaching_reports r set sources=array(select unnest(r.sources) except select id from workouts where athlete=$1), style=null
       where exists(select 1 from workouts w where w.athlete=$1 and w.id=any(r.sources))`,[athlete]);
-    for(const table of ["logins","sms_phones","sms_challenges","sms_receipts","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","season_entries","club_event_entries","club_awards","progress_photos","coaching_feedback","coaching_proposals","coaching_preferences","observations","goals","workouts","occurrences","templates","enrollments"]){
+    await clearSmsPhone(client,athlete);
+    for(const table of ["logins","sms_receipts","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","season_entries","club_event_entries","club_awards","progress_photos","coaching_feedback","coaching_proposals","coaching_preferences","observations","goals","workouts","occurrences","templates","enrollments"]){
       const column=table==="group_workouts"?"host":"athlete";
       if(table==="group_workouts")await client.query("delete from group_rsvps where group_workout in(select id from group_workouts where host=$1)",[athlete]);
       await client.query(`delete from ${table} where ${column}=$1`,[athlete]);

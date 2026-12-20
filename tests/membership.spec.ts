@@ -12,6 +12,32 @@ const visitClub=async(page:Page,width:number)=>{
   await page.getByRole("link",{name:"Clubhouse",exact:true}).click();
 };
 
+test("leaving the last active club clears the SMS link and pending code",async({page,baseURL})=>{
+  const db=new pg.Client({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+  await db.connect();
+  const athlete=randomUUID(),clubs=[randomUUID(),randomUUID()],session=randomUUID();
+  try{
+    await db.query("insert into athletes(id,email,name,onboarded) values($1,$2,'SMS member',true)",[athlete,`${athlete}@example.test`]);
+    await db.query("insert into clubs(id,name) select unnest($1::uuid[]),'SMS membership test'",[clubs]);
+    await db.query("insert into memberships(club,athlete) select unnest($1::uuid[]),$2",[clubs,athlete]);
+    await db.query("insert into logins(digest,athlete,expires_at) values($1,$2,now()+interval '1 hour')",
+      [createHash("sha256").update(session).digest("hex"),athlete]);
+    await db.query("insert into sms_phones(athlete,phone) values($1,'+12025550191')",[athlete]);
+    await db.query("insert into sms_challenges(athlete,id,phone,digest,expires_at) values($1,$2,'+12025550191','test',now()+interval '10 minutes')",[athlete,randomUUID()]);
+    await page.context().addCookies([{name:"iron_login",value:session,url:baseURL!}]);
+    const smsState=async()=>(await db.query(`select exists(select 1 from sms_phones where athlete=$1) as linked,
+      exists(select 1 from sms_challenges where athlete=$1) as pending`,[athlete])).rows[0];
+    expect((await write(page,"leave",clubs[0])).status()).toBe(200);
+    expect(await smsState()).toEqual({linked:true,pending:true});
+    expect((await write(page,"leave",clubs[1])).status()).toBe(200);
+    expect(await smsState()).toEqual({linked:false,pending:false});
+  }finally{
+    await db.query("delete from clubs where id=any($1::uuid[])",[clubs]);
+    await db.query("delete from athletes where id=$1",[athlete]);
+    await db.end();
+  }
+});
+
 for(const width of [360,1440]){
   test(`onboarding, invitations and membership at ${width}px`,async({browser,baseURL})=>{
     test.setTimeout(90000);
