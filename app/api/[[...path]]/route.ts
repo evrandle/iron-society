@@ -189,7 +189,8 @@ async function run(request:NextRequest) {
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all([
           db.query(`select to_jsonb(w)-array['recap_dependencies','recap_job','recap_requested_at']
-            || jsonb_build_object('recap',${visibleRecap}) workout from workouts w where athlete=$1 and club=$2`,[actor.id,c.id]),
+            || jsonb_build_object('recap',case when w.status='completed' then ${visibleRecap} end) workout
+            from workouts w where athlete=$1 and club=$2`,[actor.id,c.id]),
           ...["observations","goals"].map(table=>db.query(`select * from ${table} where athlete=$1 and club=$2`,[actor.id,c.id]))
         ]);
         return reply({exportedAt:now(),workouts:workouts.rows.map(row=>row.workout),observations:observations.rows,goals:goals.rows});

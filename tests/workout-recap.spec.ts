@@ -102,5 +102,9 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     await expect(page.getByText("The previous session",{exact:false})).toHaveCount(0);
     for(let i=0;i<4;i++)expect((await post(owner,"workout-recap",{id:present.id})).status()).toBe(202);
     expect((await post(owner,"workout-recap",{id:present.id})).status()).toBe(429);
+
+    await read(post(owner,"discard",{id:privateWorkout.id}));
+    const afterDiscard=await read<typeof exported>(owner.get(`/api/export?club=${club}`));
+    expect(afterDiscard.workouts.find(workout=>workout.id===privateWorkout.id)).toMatchObject({status:"discarded",recap:null});
   }finally{await guestContext.close();}
 });
