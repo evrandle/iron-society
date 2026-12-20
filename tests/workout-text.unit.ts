@@ -71,6 +71,26 @@ describe("workout notes",()=>{
     expect(result.exercises).toHaveLength(1);
     expect(result.unapplied).toEqual(["  2 mi easy run  "]);
   });
+  it("replays clarification replies against the original notes without duplicating parsed entries",async()=>{
+    vi.stubEnv("IRON_LLM_MODE","fake");
+    const input={mode:"log" as const,text:"bench 185x5; 2 mi easy run; unclear rows"};
+    const initial=await parseWorkoutText(input,"imperial");
+    const replies=["The run took 20 minutes."];
+    const partial=await parseWorkoutText({...input,clarification:{previous:initial,replies}},"imperial");
+    expect(partial.unapplied).toEqual(["unclear rows"]);
+    const clarification={previous:partial,replies:[...replies,"unclear rows means barbell row 135x10x3"]};
+    const resolved=await parseWorkoutText({...input,clarification},"imperial");
+    expect(resolved.issues).toEqual([]);
+    expect(resolved.exercises).toMatchObject([
+      {name:"Bench press",load:185,reps:5},
+      {name:"Run",distance:2,seconds:1200},
+      {name:"Barbell row",sets:3,load:135,reps:10}
+    ]);
+    const log={...input,workout:"123e4567-e89b-42d3-a456-426614174000"};
+    expect(textInput.safeParse({...log,clarification}).success).toBe(true);
+    expect(textInput.safeParse({...log,clarification:{...clarification,replies:["  "]}}).success).toBe(false);
+    expect(textInput.safeParse({...log,clarification:{...clarification,replies:["a".repeat(1001)]}}).success).toBe(false);
+  });
   it("uses strict OpenAI Responses output and does not expose provider errors",async()=>{
     vi.stubEnv("IRON_LLM_MODE","openai");vi.stubEnv("OPENAI_API_KEY","test-key");vi.stubEnv("IRON_LLM_MODEL","");
     const input={mode:"plan" as const,text:"bench 5x5 @185; ambiguous lift"};
@@ -83,7 +103,13 @@ describe("workout notes",()=>{
     expect(result.issues).toEqual(["Could not read: ambiguous lift"]);
     const [url,request]=fetcher.mock.calls[0];
     expect(url).toBe("https://api.openai.com/v1/responses");
-    expect(JSON.parse(request!.body as string)).toMatchObject({model:"gpt-5.4-mini",store:false,text:{format:{strict:true,type:"json_schema"}}});
+    expect(JSON.parse(request!.body as string)).toMatchObject({model:"gpt-5.6-sol",store:false,text:{format:{strict:true,type:"json_schema"}}});
+    const clarification={previous:result,replies:["The second exercise was a strict press.","Use 65 pounds."]};
+    fetcher.mockResolvedValueOnce(Response.json({status:"completed",output:[
+      {type:"message",content:[{type:"output_text",text:JSON.stringify(fakeWorkoutText("bench 5x5 @185; strict overhead press 3x5 @65",input.mode))}]}
+    ]}));
+    await parseWorkoutText({...input,clarification},"imperial",[],fetcher);
+    expect(JSON.parse(JSON.parse(fetcher.mock.calls[1][1]!.body as string).input)).toMatchObject(JSON.parse(JSON.stringify({text:input.text,clarification})));
     fetcher.mockResolvedValue(Response.json({error:"private provider detail"},{status:400}));
     await expect(parseWorkoutText(input,"imperial",[],fetcher)).rejects.toMatchObject({status:502,message:"Couldn't convert these workout notes. Try again or enter the workout manually."});
     vi.stubEnv("OPENAI_API_KEY","");vi.stubEnv("IRON_LLM_MODE","fake");vi.stubEnv("IRON_DEPLOYMENT","production");

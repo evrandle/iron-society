@@ -57,3 +57,56 @@ test("plan and log with plain text, keyboard review and confirmation at 360px",a
     await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
   }finally{await request.post(`/api/discard?club=${club}`,{data:{id}});}
 });
+
+test("clarification replies preserve original notes and update both previews before applying at 360px",async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  await page.context().setExtraHTTPHeaders({"X-Forwarded-For":"192.0.2.93"});
+  const request=page.request;
+  expect((await request.post("/api/demo-login",{data:{email:"eli@iron.example"}})).ok()).toBe(true);
+  const create=await request.post("/api/create-club",{data:{name:`Clarifications ${randomUUID().slice(0,8)}`,timezone:"UTC"}});
+  expect(create.ok()).toBe(true);
+  const {id:club}=await create.json() as {id:string};
+  await page.goto(`/home/club/${club}`);
+  await page.getByRole("main").getByRole("link",{name:"Start workout",exact:true}).press("Enter");
+  const preview=page.getByRole("region",{name:"Conversion preview"});
+  const reply=page.getByLabel("Clarification reply");
+  const clarify=async(text:string)=>{
+    await reply.fill(text);
+    await page.getByRole("button",{name:"Send clarification"}).press("Enter");
+  };
+  const planNotes=page.getByLabel("Workout plan notes"),plan="bench 2x5 @185; some rows; overhead";
+  await planNotes.fill(plan);
+  await page.getByRole("button",{name:"Convert notes"}).press("Enter");
+  await clarify("some rows means barbell row 3x10 @95");
+  await expect(preview).toContainText("Could not read: overhead");
+  await expect(preview).not.toContainText("Could not read: some rows");
+  await expect(planNotes).toHaveValue(plan);
+  await clarify("overhead means strict overhead press 3x8 @65");
+  await expect(preview.getByRole("list",{name:"Clarification replies"}).getByRole("listitem")).toHaveCount(2);
+  await expect(preview).toContainText("Clarifications resolved");
+  await expect(preview).toContainText("Bench press");
+  await expect(planNotes).toHaveValue(plan);
+  await expect(page.getByLabel("Movement")).toHaveCount(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await preview.getByRole("button",{name:"Replace exercises with preview"}).press("Enter");
+  await expect(page.getByLabel("Movement")).toHaveCount(3);
+  await page.getByLabel("Workout name").fill("Clarified workout");
+  await page.getByRole("button",{name:"Start now"}).press("Enter");
+  await expect(page.getByRole("button",{name:"Start",exact:true})).toBeEnabled();
+  const id=new URL(page.url()).pathname.split("/").at(-1)!;
+  const load=async()=>(await (await request.get(`/api/workout?club=${club}&id=${id}`)).json()) as FullWorkout;
+  try{
+    await page.getByRole("button",{name:"Start",exact:true}).press("Enter");
+    const logNotes=page.getByLabel("Workout result notes"),log="bench 185x5; 2 mi easy run";
+    await logNotes.fill(log);
+    await page.getByRole("button",{name:"Convert notes"}).press("Enter");
+    await expect(preview).toContainText("Needs clarification");
+    await clarify("The run took 20 minutes.");
+    await expect(preview).toContainText("1200s");
+    await expect(logNotes).toHaveValue(log);
+    expect((await load()).draft.rows.some(row=>row.done)).toBe(false);
+    await preview.getByRole("button",{name:"Apply results to workout"}).press("Enter");
+    await expect.poll(async()=>(await load()).draft.rows.filter(row=>row.done).map(row=>[row.exercise,row.kind==="cardio"?row.seconds:row.reps]))
+      .toEqual([["Bench press",5],["Run",1200]]);
+  }finally{await request.post(`/api/discard?club=${club}`,{data:{id}});}
+});

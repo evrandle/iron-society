@@ -2,6 +2,7 @@ import { z } from "zod";
 import { blankRow,completedSetError,exerciseUnits,maxWorkoutSets,slug,standards,strengthMovements,type Draft,type Exercise,type SetRow } from "./training";
 
 export const workoutTextLimit=2000;
+export const clarificationReplyLimit=1000;
 export type TextMode="plan"|"log";
 export type TextResult={exercises:Exercise[];issues:string[];unapplied:string[]};
 type Movement={name:string;kind:Exercise["kind"]};

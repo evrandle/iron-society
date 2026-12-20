@@ -161,6 +161,9 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .designer-form>fieldset{padding:14px}
 .workout-text{padding:12px 14px}
 .workout-text .actions,.workout-text .meta{margin:0}
+.workout-text [role="region"]{overflow-wrap:anywhere}
+.clarification-replies{padding-inline-start:1.25rem;font-size:.9rem}
+.clarification-replies li{margin-block:4px;white-space:pre-wrap}
 .calendar{margin-bottom:15px;overflow:hidden}
 .calendar-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px}
 .calendar-toolbar h2{margin:0}
