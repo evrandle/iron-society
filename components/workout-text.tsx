@@ -30,9 +30,17 @@ export function WorkoutText({club,mode,workout,units,apply}:{club:string;mode:Te
   function confirm(){
     if(!review?.exercises.length)return;
     try{
-      apply(review.exercises);setReview(null);setReply("");setReplies([]);setText(review.unapplied.join("\n").slice(0,workoutTextLimit));setError("");
+      apply(review.exercises);
+      const remaining=review.unapplied.join("\n").slice(0,workoutTextLimit);
+      const continuing=!!remaining&&(!!reply.trim()||replies.length>0);
+      if(!continuing){
+        setReview(null);setReply("");setReplies([]);setText(remaining);
+      }else if(!planning){
+        setReview({...review,exercises:[]});setText(remaining);
+      }
+      setError("");
       const applied=planning?"Exercises applied to this design. Review before saving.":"Results applied to this workout. Review before finishing.";
-      setMessage(review.unapplied.length?applied+" Only notes that weren’t applied are still in the box.":applied);
+      setMessage(remaining&&(!continuing||!planning)?applied+" Only notes that weren’t applied are still in the box.":applied);
     }catch(e){setError((e as Error).message);}
   }
   return <fieldset className="form workout-text">
