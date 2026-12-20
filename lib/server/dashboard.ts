@@ -6,6 +6,7 @@ import { db,now,Problem,transaction } from "./db";
 import type { ClubContext } from "./membership";
 import type { Feed,Workout } from "../view";
 import { groupFeedRows,type FeedRow } from "../group-sessions";
+import { feedPhotos } from "./club-history";
 
 const visibleObs=`from observations o join memberships m on m.club=o.club and m.athlete=o.athlete
   join athletes a on a.id=o.athlete where o.club=$1 and m.status='active' and (o.athlete=$2 or o.visibility='club')`;
@@ -30,7 +31,7 @@ export async function workoutHistory(c:ClubContext,cursor:string|null){
   return {items:rows.slice(0,32).map(({at:_,...workout})=>{void _;return workout;}),
     next:rows.length>32?Buffer.from(JSON.stringify({at:last.at,id:last.id})).toString("base64url"):null};
 }
-export async function feed(c:ClubContext,cursor:string|null):Promise<Feed> {
+export async function feed(c:ClubContext,cursor:string|null,session:string):Promise<Feed> {
   let marker:null|z.infer<typeof feedCursor>=null;
   if(cursor) {
     try { marker=feedCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString())); }
@@ -60,7 +61,14 @@ export async function feed(c:ClubContext,cursor:string|null):Promise<Feed> {
     left join group_workouts g on g.id=v.group_id
     order by p.at desc,p.post_id desc,v.created_at,v.workout`,[c.id,c.athlete,marker?.at??null,marker?.id??null]);
   const page=groupFeedRows(rows),last=page[11];
-  return {items:page.slice(0,12).map(p=>p.item),next:page.length>12?Buffer.from(JSON.stringify({at:last.at,id:last.item.id})).toString("base64url"):null};
+  const items=page.slice(0,12).map(p=>p.item);
+  const results=items.flatMap(item=>item.group?item.group.results:[item]);
+  const byWorkout=new Map(results.map(item=>[item.id,item]));
+  for(const photo of await feedPhotos(c,session,results.map(item=>item.id))){
+    const item=byWorkout.get(photo.workout!);
+    if(item)(item.photos??=[]).push(photo);
+  }
+  return {items,next:page.length>12?Buffer.from(JSON.stringify({at:last.at,id:last.item.id})).toString("base64url"):null};
 }
 export async function react(c:ClubContext,workout:string,on:boolean) {
   if(!on) {
@@ -111,7 +119,7 @@ export async function storeGoal(c:ClubContext,input:z.infer<typeof goalInput>) {
     return row;
   });
 }
-export async function dashboard(c:ClubContext,start:string,end:string) {
+export async function dashboard(c:ClubContext,start:string,end:string,session:string) {
   const week=weekBounds(now().toISOString(),c.timezone);
   const today=DateTime.fromJSDate(now(),{zone:c.timezone}).toISODate()!;
   const [members,occurrences,running,own,plans,templates,obs,records,goals,weekly,activity,invites,lastSets,meetups]=await Promise.all([
@@ -181,7 +189,7 @@ export async function dashboard(c:ClubContext,start:string,end:string) {
       from memberships m join athletes a on a.id=m.athlete left join workload w on w.athlete=a.id
         left join commitments c on c.athlete=a.id left join milestones p on p.athlete=a.id
       where m.club=$1 and m.status='active' order by a.name`,[c.id,week.start,week.end,week.date,today]),
-    feed(c,null),
+    feed(c,null,session),
     c.role==="member"?Promise.resolve({rows:[]}):db.query("select id,recipient,expires_at,expires_at<=$2 expired,revoked_at,accepted_by from invites where club=$1 order by created_at desc limit 15",[c.id,now()]),
     db.query("select draft from workouts where club=$1 and athlete=$2 and status='completed' order by performed_at desc limit 20",[c.id,c.athlete]),
     db.query(`select g.id,g.title,g.due::text,a.name host,g.host=$2 mine,

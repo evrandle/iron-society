@@ -9,6 +9,7 @@ import { Form,Header,Icon,initials,Link,State,value } from "./common";
 import { Calendar,Home } from "./clubhouse";
 import { Train,WorkoutDesigner } from "./plans";
 import { WorkoutEditor,type LocalWorkout } from "./workout";
+import { WorkoutPhotos } from "./workout-photos";
 import { Clubhouse,Progress,Settings } from "./people";
 import { Competition } from "./competition";
 import { QuickView } from "./club-history";
@@ -25,7 +26,7 @@ export default function Society(){
   const [previousHomeClub,setPreviousHomeClub]=useState<string>();
   const [error,setError]=useState<Error|null>(null),[startWeek,setWeek]=useState(""),[more,setMore]=useState(false),[offline,setOffline]=useState(false);
   const [cached,setCached]=useState<LocalWorkout|null>(null);
-  const [workoutRoute,setWorkoutRoute]=useState<{id:string;club?:Club;error?:string}|null>(null);
+  const [workoutRoute,setWorkoutRoute]=useState<{id:string;club?:Club;own?:boolean;error?:string}|null>(null);
   const [retrying,setRetrying]=useState(false);
   const latestRequest=useRef(0);
   const reloadBoot=useCallback(async()=>{
@@ -60,7 +61,7 @@ export default function Society(){
   useEffect(()=>{
     if(!actorId||!workoutId||!navigator.onLine)return;
     let active=true;
-    api<Club>("workout-club",undefined,undefined,{id:workoutId}).then(club=>{if(active){setWorkoutRoute({id:workoutId,club});setClubId(club.id);}})
+    api<Club&{own:boolean}>("workout-club",undefined,undefined,{id:workoutId}).then(({own,...club})=>{if(active){setWorkoutRoute({id:workoutId,club,own});setClubId(club.id);}})
       .catch(e=>{if(active){setWorkoutRoute({id:workoutId,error:e.message});if(e instanceof APIError&&[401,403,404].includes(e.status))void local("delete",workoutId).catch(()=>undefined);}});
     return()=>{active=false;};
   },[actorId,workoutId,offline]);
@@ -149,7 +150,9 @@ export default function Society(){
       <main className="content" id="content">
         {running&&selected!=="home"&&!workoutId&&<p className="running-banner"><span><Icon name="clock" size={17}/>{running.started?"Workout in progress":"Workout draft"}</span><Link href={activeHref}>Resume workout <Icon name="arrow" size={16}/></Link></p>}
         {workoutId?sessionRoute?.error?<State title="Workout unavailable"><p>{sessionRoute.error}</p><Link href="/train" className="button">Back to Train</Link></State>:
-         !sessionRoute&&!offline?<State title="Opening your workout…"/>:<WorkoutEditor key={`${club.id}:${workoutId}`} id={workoutId} club={club} profile={profile} workoutText={boot.workoutText} otherWorkout={running?.started&&running.id!==workoutId?running.id:undefined} latest={data?.latest??{}} refresh={refresh} today={data?.today??DateTime.now().toISODate()!}/>:
+         !sessionRoute&&!offline?<State title="Opening your workout…"/>:
+         sessionRoute?.own===false?(offline?<State title="Reconnect to view this workout"/>:<WorkoutPhotos key={`${club.id}:${workoutId}`} club={club.id} id={workoutId} profile={profile} own={false}/>):
+         <WorkoutEditor key={`${club.id}:${workoutId}`} id={workoutId} club={club} profile={profile} workoutText={boot.workoutText} otherWorkout={running?.started&&running.id!==workoutId?running.id:undefined} latest={data?.latest??{}} refresh={refresh} today={data?.today??DateTime.now().toISODate()!}/>:
          error&&!staleProgress?<State title={error instanceof APIError&&error.status===403?"Access denied":selected==="progress"?"Could not load Progress":"Could not load the clubhouse"}><p>{error.message}</p><div className="actions">{retryButton}<button className="button" onClick={()=>void reloadBoot().then(()=>{setError(null);navigate("/home");}).catch(setError)}>Refresh memberships</button></div></State>:
          !data?<State title={selected==="progress"?"Loading Progress…":"Opening the clubhouse…"}><p>Loading training data.</p></State>:
          selected==="design"?<WorkoutDesigner key={`${profile.id}:${club.id}`} club={club.id} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced} workoutText={boot.workoutText} members={data.members}/>:

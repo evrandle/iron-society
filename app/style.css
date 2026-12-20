@@ -285,6 +285,11 @@ input[type=checkbox]{width:19px;min-height:19px;accent-color:var(--forest)}
 .photo-grid figure{margin:0;padding:12px;border:1px solid var(--line);border-radius:5px}
 .photo-grid img{display:block;width:100%;height:200px;object-fit:contain;background:var(--ivory)}
 .photo-grid figcaption{margin:8px 0}
+.photo-preview{display:block;width:100%;padding:0;border:0;background:transparent;cursor:zoom-in}
+.photo-grid figcaption,.photo-viewer p{overflow-wrap:anywhere}
+.photo-viewer{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:16px;border:0;background:var(--forest);color:var(--ivory)}
+.photo-viewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;justify-items:center}
+.photo-viewer img{width:100%;height:100%;object-fit:contain}
 .printed-scorecard{display:none}
 @media print{
   body:has(.print-ready) :is(.sidebar,.topbar,.bottomnav,.more-menu,.offline-flag,.content > :not(.print-ready),.print-ready > :not(.printed-scorecard)){display:none!important}

@@ -1,11 +1,13 @@
 "use client";
 import { useCallback,useEffect,useState } from "react";
 import { api } from "@/lib/client";
+import { encodePhoto } from "@/lib/photo-image";
 import type { PhotoPage,Recap,RecapCard } from "@/lib/server/club-history";
 import type { CompetitionView } from "@/lib/server/competition";
 import type { TraditionsView } from "@/lib/server/traditions";
 import type { Club,Dashboard } from "@/lib/view";
 import { dayLabel,Empty,Form,formatNumber,Header,Link,value } from "./common";
+import { PhotoGallery } from "./workout-photos";
 
 export function DownloadCard({lines,filename}:{lines:string[];filename:string}){
   const download=()=>{
@@ -46,18 +48,24 @@ export function AnnualRecap({club,today}:{club:Club;today:string}){
   </section>;
 }
 
-function encode(file:File){
-  return new Promise<string>((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onerror=()=>reject(new Error("Could not read this image."));
-    reader.onload=()=>resolve(String(reader.result).split(",")[1]);
-    reader.readAsDataURL(file);
-  });
+type VaultProps={club:Club;today:string;owner:string};
+export function PhotoVault({members,...props}:VaultProps&{members:Dashboard["members"]}){
+  const [member,setMember]=useState("");
+  return <section className="card card-pad"><h2>Progress photo vault</h2>
+    <p>Workout photos follow the workout’s visibility. Photos uploaded directly to the vault start private. Share them only if you want active members of this club to see them.</p>
+    <label>Filter photos by member<select value={member} onChange={event=>setMember(event.target.value)}>
+      <option value="">All members</option>{members.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+    </select></label>
+    <VaultPhotos key={member} {...props} member={member}/>
+  </section>;
 }
-export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:string}){
+
+function VaultPhotos({club,today,owner,member}:VaultProps&{member:string}){
   const [page,setPage]=useState<PhotoPage|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const photos=page?.items;
-  const fetchPhotos=useCallback((cursor?:string)=>api<PhotoPage>("progress-photos",club.id,undefined,cursor?{cursor}:undefined),[club.id]);
+  const fetchPhotos=useCallback((cursor?:string)=>api<PhotoPage>("progress-photos",club.id,undefined,{
+    ...(cursor?{cursor}:{}),...(member?{member}:{})
+  }),[club.id,member]);
   const reload=async(firstPageOnly=false)=>{
     let updated=await fetchPhotos();
     while(!firstPageOnly&&updated.next&&updated.items.length<(photos?.length??0)){
@@ -83,12 +91,11 @@ export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:stri
   const change=async(id:string,visibility:"club"|"private"|null)=>{
     await api("change-photo",club.id,{id,visibility});await reload();
   };
-  return <section className="card card-pad"><h2>Progress photo vault</h2>
-    <p>Adding photos is optional. Each photo starts private. If you choose to share one, active members of this club can view it until you make it private again.</p>
+  return <>
     <Form label="Upload privately" success="Photo saved privately." submit={async d=>{
       const file=d.get("image");
       if(!(file instanceof File)||file.size===0||file.size>4*1024*1024)throw new Error("Choose a photo no larger than 4 MB.");
-      await api("upload-photo",club.id,{caption:value(d,"caption"),takenOn:value(d,"date"),data:await encode(file)});await reload(true);
+      await api("upload-photo",club.id,{caption:value(d,"caption"),takenOn:value(d,"date"),data:await encodePhoto(file)});await reload(true);
     }}>
       <div className="form-grid"><label>Photo (JPEG, PNG or WebP)<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-label="Progress photo file"/></label>
         <label>Photo date<input name="date" type="date" defaultValue={today} max={today} required/></label>
@@ -97,17 +104,12 @@ export function PhotoVault({club,today,owner}:{club:Club;today:string;owner:stri
     {error&&<p role="alert">{error}</p>}
     {photos?.length===0&&<Empty>No photos to show.</Empty>}
     {!!photos?.length&&<div className="actions"><Form label="Refresh photo links" submit={()=>reload()}/></div>}
-    <div className="photo-grid">{photos?.map(photo=><figure key={photo.id}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={photo.url} alt={photo.caption||`Progress photo by ${photo.name}`} loading="lazy" referrerPolicy="no-referrer"/>
-      <figcaption>{photo.caption||"Progress photo"} · {photo.name} · {dayLabel(photo.taken_on,"LLL d, yyyy")}{photo.athlete===owner&&` · ${photo.visibility}`}</figcaption>
-      {photo.athlete===owner&&<div className="actions">
-        <Form label={photo.visibility==="private"?"Share to club":"Make photo private"} submit={()=>change(photo.id,photo.visibility==="private"?"club":"private")}/>
+    <PhotoGallery photos={photos??[]} owner={owner} workoutLinks controls={photo=>photo.athlete===owner&&<div className="actions">
+        {!photo.workout&&<Form label={photo.visibility==="private"?"Share to club":"Make photo private"} submit={()=>change(photo.id,photo.visibility==="private"?"club":"private")}/>}
         <Form label="Delete photo" submit={async()=>{if(window.confirm("Delete this photo permanently?"))await change(photo.id,null);}}/>
-      </div>}
-    </figure>)}</div>
+      </div>}/>
     {page?.next&&<button className="button" disabled={busy} onClick={()=>void loadOlder()}>{busy?"Loading older photos…":"Load older photos"}</button>}
-  </section>;
+  </>;
 }
 
 export function QuickView({club,data,start}:{club:Club;data:Dashboard;start:(title:string,id?:string)=>Promise<unknown>}){

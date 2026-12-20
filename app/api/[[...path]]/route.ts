@@ -13,7 +13,7 @@ import { discardWorkout, draftInput, editInput, finishInput, ownWorkout, saveDra
 import { comment, dashboard, feed, goalInput, react, recordTest, removeComment, storeGoal, testInput, workoutHistory } from "@/lib/server/dashboard";
 import { date,uuid } from "@/lib/training";
 import { addClubEvent,changeClubEvent,clubTraditions,eventInput,eventsAction,shareInput,shareWorkoutCard } from "@/lib/server/traditions";
-import { annualRecap,changePhoto,photoAction,photoInput,photoPixels,photoSize,progressPhotos,recapShare,recapShareCard,recapYear,uploadPhoto } from "@/lib/server/club-history";
+import { annualRecap,changePhoto,photoAction,photoInput,photoPixels,photoSize,progressPhotos,recapShare,recapShareCard,recapYear,uploadPhoto,workoutPhotos } from "@/lib/server/club-history";
 import { timingSafeEqual } from "node:crypto";
 import { askCoaching,askInput,coaching,coachingEvidence,coachingFeedback,coachingPrefs,evidenceInput,publishDigest,rateDigest,reportWeek,runDigestJobs,setCoachingPrefs } from "@/lib/server/coaching";
 import { approvalInput,approveCoachingPlan,builderInput,previewCoachingPlan } from "@/lib/server/coaching-plan";
@@ -148,7 +148,10 @@ async function run(request:NextRequest) {
       await eraseAccount(actor.id,actor.email);
       const response=reply({deleted:true});response.cookies.delete(cookie);return response;
     }
-    if(!post && action==="workout-club") return reply(await clubFor(actor.id,await workoutClub(actor.id,uuid.parse(query.get("id")))));
+    if(!post && action==="workout-club"){
+      const workout=await workoutClub(actor.id,uuid.parse(query.get("id")));
+      return reply({...await clubFor(actor.id,workout.club),own:workout.own});
+    }
     const c=await clubFor(actor.id,uuid.parse(query.get("club")??body?.club));
     if(!post) {
       if(action==="dashboard") {
@@ -156,9 +159,9 @@ async function run(request:NextRequest) {
         const start=date.parse(query.get("start")??DateTime.fromISO(today).startOf("week").toISODate());
         const end=date.parse(query.get("end")??DateTime.fromISO(start).plus({days:27}).toISODate());
         if(end<start || DateTime.fromISO(end).diff(DateTime.fromISO(start),"days").days>62) throw new Problem(400,"Invalid calendar range.");
-        return reply({...await dashboard(c,start,end),today});
+        return reply({...await dashboard(c,start,end,session!),today});
       }
-      if(action==="feed") return reply(await feed(c,query.get("cursor")));
+      if(action==="feed") return reply(await feed(c,query.get("cursor"),session!));
       if(action==="workout-history") return reply(await workoutHistory(c,query.get("cursor")));
       if(action==="competition") return reply(await competition(c,uuid.optional().parse(query.get("season")??undefined)));
       if(action==="coaching") return reply(await coaching(c,date.optional().parse(query.get("week")??undefined)));
@@ -166,10 +169,18 @@ async function run(request:NextRequest) {
       if(action==="coaching-evidence") return reply(await coachingEvidence(c,evidenceInput.parse(Object.fromEntries(query))));
       if(action==="traditions") return reply(await clubTraditions(c));
       if(action==="annual-recap") return reply(await annualRecap(c,recapYear.parse(query.get("year"))));
-      if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor")));
-      if(action==="photo") return new NextResponse(await photoPixels(c,session!,uuid.parse(query.get("id")),
-        z.coerce.number().int().positive().parse(query.get("expires")),query.get("signature")??""),
-        {headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
+      if(action==="progress-photos") return reply(await progressPhotos(c,session!,query.get("cursor"),uuid.optional().parse(query.get("member")??undefined)));
+      if(action==="workout-photos") return reply(await workoutPhotos(c,session!,uuid.parse(query.get("id"))));
+      if(action==="photo"){
+        const id=uuid.parse(query.get("id")),etag=`"${id}"`;
+        const cached=request.headers.get("if-none-match")?.split(",").some(tag=>{
+          const value=tag.trim();
+          return value==="*"||value.replace(/^W\//,"")===etag;
+        })??false;
+        const pixels=await photoPixels(c,session!,id,z.coerce.number().int().positive().parse(query.get("expires")),query.get("signature")??"",cached);
+        return new NextResponse(pixels,{status:cached?304:200,headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-cache",
+          "ETag":etag,"Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
+      }
       if(action==="workout") return reply(await ownWorkout(c,uuid.parse(query.get("id"))));
       if(action==="export") {
         const [workouts,observations,goals]=await Promise.all(["workouts","observations","goals"].map(table=>

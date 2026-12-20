@@ -8,6 +8,7 @@ import { elapsedWorkoutSeconds,summarize } from "@/lib/workout-math";
 import { platesFor } from "@/lib/plates";
 import { applyTextResults } from "@/lib/workout-text";
 import { WorkoutText } from "./workout-text";
+import { WorkoutPhotos } from "./workout-photos";
 import { dayLabel,Empty,formatNumber,Header,Icon,Link,NumberField,State } from "./common";
 
 export type LocalWorkout={club:Club;profile:Profile;workout:FullWorkout;draft:Draft;dirty:boolean;startRequestedAt?:string;pending?:{operation:string;visibility:Profile["sharing"];finishedAt?:string}};
@@ -254,10 +255,11 @@ export function WorkoutEditor({id,club,profile,latest,refresh,today,initial,othe
     {(canEdit||active)&&<section className="card card-pad workout-footer">
       <div><strong>{formatNumber(fromGrams(summary.volume,details.units),1)} {unit}</strong><small>Work volume · {finished} logged</small>{active&&offlineReady&&<small aria-live="polite">{savingLocally?"Saving to this device…":"Offline logging ready"}</small>}</div>
       {canEdit&&(editing||finishing?<div className="finish-controls">{workout.private_provider?<p>Connected workouts are private.</p>:<label>Workout visibility<select value={visibility} onChange={e=>setVisibility(e.target.value as Profile["sharing"])}><option value="club">Share summary with club</option><option value="private">Only me</option></select></label>}
-       <p className="meta">Shared: workout title, volume, distance and records. Notes and heart rate are always private.</p><div className="actions"><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div></div>:
+       <p className="meta">Shared: workout title, volume, distance, records and attached photos. Notes and heart rate are always private.</p><div className="actions"><button className="button button-primary" disabled={busy} onClick={()=>void finish()}>{editing?"Save changes":"Confirm Finish"}</button><button className="button" disabled={busy} onClick={()=>{if(editing){setEditing(false);void load();}else setFinishing(false);}}>Cancel</button></div></div>:
        startedAt&&<button className="button button-primary" onClick={()=>setFinishing(true)}><Icon name="check"/>Finish workout</button>)}
       <button className="text-button danger" disabled={busy||offline} title={offline?(active?"Reconnect to discard":"Reconnect to delete"):undefined} onClick={()=>{if(confirm(active?"Discard this workout and all its sets?":"Delete this workout and retract its shared records?"))void api("discard",club.id,{id}).then(async()=>{await local("delete",id);void refresh();navigate("/train");}).catch(e=>setError(e.message));}}>{active?"Discard workout":"Delete workout"}</button>
     </section>}
+    {!offline&&<WorkoutPhotos club={club.id} id={id} profile={profile} own revision={`${workout.status}:${workout.visibility}:${workout.local_date}`} onChange={refresh}/>}
   </div>;
 }
 const draftNumber=(value:number|null,max:number)=>value!==null&&Number.isFinite(value)?clamp(value,0,max):null;
