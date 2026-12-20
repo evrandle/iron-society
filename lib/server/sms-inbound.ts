@@ -2,7 +2,7 @@ import { z } from "zod";
 import { workoutTextLimit } from "../workout-text";
 import type { Draft } from "../training";
 import { throttle } from "./auth";
-import { db,Problem } from "./db";
+import { db,now,Problem } from "./db";
 import { clubsFor } from "./membership";
 import { phoneNumber,type SmsConfig } from "./twilio";
 import { parseWorkoutText,prescribedMovements,workoutTextAvailable } from "./workout-text";
@@ -13,6 +13,7 @@ export const smsInput=(params:URLSearchParams)=>inboundInput.safeParse(Object.fr
 export const smsClub=<T>(activeClubsOldestFirst:T[])=>activeClubsOldestFirst.at(-1);
 
 export async function logInboundSms(input:z.infer<typeof inboundInput>,config:SmsConfig){
+  const received=now();
   const {From:phone,To:to,MessageSid:sid,Body:text}=input;
   if(to!==config.from)return null;
   const settings=new URL("/settings",config.origin);
@@ -29,13 +30,13 @@ export async function logInboundSms(input:z.infer<typeof inboundInput>,config:Sm
   if(!text||text.length>workoutTextLimit)return `Text 1–${workoutTextLimit} characters of workout results, e.g. bench 185x5x3.`;
   try{
     await throttle(`workout-text:${actor.id}`,20,3600000);
-    const target=await smsWorkoutTarget(club,actor.units);
+    const target=await smsWorkoutTarget(club,actor.units,received);
     const result=await parseWorkoutText({mode:"log",text},actor.units,prescribedMovements(target.draft.rows),(url,options)=>
       fetch(url,{...options,signal:AbortSignal.timeout(10000)}));
     const flagged=result.unapplied.join("; ").replace(/[\u0000-\u001f\u007f]/g," ").slice(0,130);
     const warning=result.issues.length?` Needs review: ${flagged||`${result.issues.length} fragment(s) not logged`}.`:"";
     if(!result.exercises.length)return `No results logged.${warning} Try bench 185x5x3 or run 2 mi in 18 min.`;
-    const saved=await saveSmsWorkout(club,phone,sid,target,actor.units,result.exercises,actor.sharing);
+    const saved=await saveSmsWorkout(club,phone,sid,target,actor.units,result.exercises,actor.sharing,received);
     if(!saved)return null;
     return `${saved.completed?"Logged":"Added to unfinished workout:"} ${saved.added} set(s) or segment(s).${warning} Review or edit: ${new URL(`/train/session/${saved.id}`,config.origin)}`;
   }catch(error){

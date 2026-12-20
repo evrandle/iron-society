@@ -91,5 +91,22 @@ test("verify a phone with the keyboard and log signed workout texts at 360px",as
     await region.getByRole("button",{name:"Remove phone number"}).press("Enter");
     await expect(region.getByLabel("Phone number")).toBeVisible();
     expect(await (await send("bench 185x5")).text()).toContain("Add and verify your number");
+    const beforeReview=await load(plannedId);
+    const nextDay=DateTime.fromISO(beforeReview.local_date,{zone:"Pacific/Honolulu"}).plus({days:1}).toUTC().toISO()!;
+    const reviewer=spawn(process.execPath,[require.resolve("next/dist/bin/next"),"start","--hostname","127.0.0.1","--port","0"],{
+      env:{...process.env,IRON_DEMO:"1",IRON_CLOCK:nextDay},stdio:["ignore","pipe","pipe"]
+    });
+    let reviewerOutput="";
+    reviewer.stdout.on("data",chunk=>{reviewerOutput+=chunk;});
+    try{
+      await expect.poll(()=>reviewerOutput.includes("Ready in")).toBe(true);
+      const reviewUrl=reviewerOutput.match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/)![1];
+      const started=await page.request.post(`${reviewUrl}/api/draft?club=${club}`,{data:{
+        id:plannedId,version:beforeReview.version,draft:beforeReview.draft,startedAt:nextDay
+      }});
+      expect(started.status()).toBe(200);
+      expect(await started.json()).toMatchObject({local_date:beforeReview.local_date,occurrence:planned.id});
+      expect((await load(plannedId)).performed_at).toBe(beforeReview.performed_at);
+    }finally{reviewer.kill();}
   }finally{server.kill();}
 });

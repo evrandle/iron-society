@@ -187,7 +187,7 @@ type SmsTarget =
   | {kind:"planned";id:string;version:number;title:string;draft:Draft}
   | {kind:"new";draft:Draft};
 
-export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],client:Pick<PoolClient,"query">=db):Promise<SmsTarget>{
+export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],received:Date,client:Pick<PoolClient,"query">=db):Promise<SmsTarget>{
   const {rows:[workout]}=await client.query<{id:string;version:number;draft:Draft}>(
     `select id,version,draft from workouts where club=$1 and athlete=$2 and status='active'
       order by started_at desc nulls last, performed_at desc, id limit 1`,[c.id,c.athlete]);
@@ -196,12 +196,12 @@ export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],client
     `select o.id,o.title,o.version,o.prescription from occurrences o
       where o.club=$1 and o.athlete=$2 and o.due=$3 and ${availableOccurrence}
       and not exists(select 1 from workouts w where w.occurrence=o.id and w.status<>'discarded')
-      order by o.id limit 1`,[c.id,c.athlete,todayFor(c)]);
+      order by o.id limit 1`,[c.id,c.athlete,DateTime.fromJSDate(received,{zone:c.timezone}).toISODate()]);
   return plan?{kind:"planned",id:plan.id,title:plan.title,version:plan.version,draft:prepare(plan.prescription.exercises,plan.prescription.units)}
     :{kind:"new",draft:prepare([],units)};
 }
 
-export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,target:SmsTarget,units:Draft["units"],entries:Exercise[],visibility:"club"|"private"){
+export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,target:SmsTarget,units:Draft["units"],entries:Exercise[],visibility:"club"|"private",received:Date){
   return transaction(async client=>{
     await serialize(client,c);
     const {rowCount}=await client.query(`select 1 from sms_phones p join memberships m on m.athlete=p.athlete
@@ -209,10 +209,10 @@ export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,targe
     if(!rowCount)throw new Problem(409,"Your phone or club changed. Check Settings before texting again.");
     const recorded=await client.query("insert into sms_receipts(sid,athlete) values($1,$2) on conflict do nothing",[sid,c.athlete]);
     if(!recorded.rowCount)return null;
-    const current=await smsWorkoutTarget(c,units,client);
+    const current=await smsWorkoutTarget(c,units,received,client);
     if(current.kind!==target.kind||(current.kind!=="new"&&target.kind!=="new"&&(current.id!==target.id||current.version!==target.version)))
       throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
-    const received=now();
+    const day=DateTime.fromJSDate(received,{zone:c.timezone}).toISODate();
     let rows:Draft["rows"];
     try{rows=applyTextResults(current.draft.rows,entries,units,current.draft.units);}
     catch{throw new Problem(400,"These results didn't fit the workout. Try fewer sets or review it in Train.");}
@@ -221,17 +221,20 @@ export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,targe
     if(current.kind==="workout"){
       const row=await loadOwn(client,c,current.id);
       if(row.status!=="active"||row.version!==current.version)throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
-      await client.query("update workouts set draft=$2,version=version+1 where id=$1",[row.id,JSON.stringify(updated)]);
+      if(row.occurrence&&!row.started_at&&!row.log_date){
+        await client.query("update workouts set draft=$2,performed_at=$3,local_date=$4,log_date=$4,version=version+1 where id=$1",
+          [row.id,JSON.stringify(updated),received,day]);
+      }else await client.query("update workouts set draft=$2,version=version+1 where id=$1",[row.id,JSON.stringify(updated)]);
       return {id:row.id as string,added,completed:false};
     }
     if(current.kind==="planned"){
       const {rows:[plan]}=await client.query(`select o.id from occurrences o where o.id=$1 and o.version=$2 and o.due=$3 and ${availableOccurrence} for update`,
-        [current.id,current.version,todayFor(c)]);
+        [current.id,current.version,day]);
       if(!plan)throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
     }
-    const {rows:[row]}=await client.query<{id:string;version:number}>(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,started_at)
-      values($1,$2,$3,$4,$5,$6,$7,$8,null) returning id,version`,[c.id,c.athlete,current.kind==="planned"?current.id:null,
-      current.kind==="planned"?current.title:"Texted workout",received,todayFor(c),c.timezone,JSON.stringify(updated)]);
+    const {rows:[row]}=await client.query<{id:string;version:number}>(`insert into workouts(club,athlete,occurrence,title,performed_at,local_date,timezone,draft,log_date)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,version`,[c.id,c.athlete,current.kind==="planned"?current.id:null,
+      current.kind==="planned"?current.title:"Texted workout",received,day,c.timezone,JSON.stringify(updated),day]);
     if(current.kind==="new")await finishInTransaction(client,c,{...row,draft:updated,visibility,operation:crypto.randomUUID()},false,received,true);
     return {id:row.id,added,completed:current.kind==="new"};
   });
