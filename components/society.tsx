@@ -156,7 +156,7 @@ export default function Society(){
          selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
          selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
          selected==="club"?<Clubhouse key={club.id} data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
-         selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
+         selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} sms={boot.sms} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
          selected==="compete"?<Competition key={club.id} club={club} data={data} profile={profile} action={action}/>:
          selected==="coaching"?<Coaching key={club.id} club={club} today={data.today} kind={path.split("/")[3]} id={path.split("/")[4]} refresh={refresh}/>:
          selected==="connections"?<Connections key={club.id} club={club.id} refresh={refresh}/>:

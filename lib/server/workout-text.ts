@@ -10,6 +10,8 @@ export const textInput=z.discriminatedUnion("mode",[
   z.strictObject({mode:z.literal("log"),text,workout:uuid})
 ]);
 type Movement=typeof textCatalog[number];
+export const prescribedMovements=(rows:Draft["rows"])=>
+  [...new Map(rows.map(row=>[row.exercise+":"+row.kind,{name:row.exercise,kind:row.kind}])).values()];
 type Entry=ExtractedText["entries"][number];
 const outputSchema=z.toJSONSchema(extractedText);
 
@@ -79,7 +81,7 @@ For cardio use an empty reps array. Quote the exact original source fragment for
   })};
 }
 
-export async function parseWorkoutText(input:z.infer<typeof textInput>,units:Draft["units"],prescribed:Movement[]=[],fetcher=fetch){
+export async function parseWorkoutText(input:{text:string;mode:TextMode},units:Draft["units"],prescribed:Movement[]=[],fetcher=fetch){
   const mode=provider();
   if(!mode)throw new Problem(503,"Workout text conversion is unavailable.");
   try{

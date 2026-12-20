@@ -124,7 +124,7 @@ export async function eraseAccount(athlete:string,address:string) {
     await client.query("delete from training_connections where athlete=$1",[athlete]);
     await client.query(`update coaching_reports r set sources=array(select unnest(r.sources) except select id from workouts where athlete=$1), style=null
       where exists(select 1 from workouts w where w.athlete=$1 and w.id=any(r.sources))`,[athlete]);
-    for(const table of ["logins","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","season_entries","club_event_entries","club_awards","progress_photos","coaching_feedback","coaching_proposals","coaching_preferences","observations","goals","workouts","occurrences","templates","enrollments"]){
+    for(const table of ["logins","sms_phones","sms_challenges","sms_receipts","comments","reactions","group_rsvps","group_workouts","plan_votes","operation_receipts","favorites","season_entries","club_event_entries","club_awards","progress_photos","coaching_feedback","coaching_proposals","coaching_preferences","observations","goals","workouts","occurrences","templates","enrollments"]){
       const column=table==="group_workouts"?"host":"athlete";
       if(table==="group_workouts")await client.query("delete from group_rsvps where group_workout in(select id from group_workouts where host=$1)",[athlete]);
       await client.query(`delete from ${table} where ${column}=$1`,[athlete]);
