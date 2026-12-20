@@ -161,13 +161,14 @@ export async function writeWorkoutRecap(c:ClubContext,id:string,version:number,r
         where club=$1 and athlete=$2 and status='completed' and private_provider is null and (performed_at,id)<($3,$4)
           and (visibility='club' or $5='private')
         order by performed_at desc,id desc limit 3`,[c.id,c.athlete,current.performed_at,id,current.visibility]),
-      db.query<Dependency&{metric:string;protocol:string;better:boolean}>(`select o.metric,o.protocol,b.id,b.version,o.value>p.value better
+      db.query<{id:string|null;version:number|null;metric:string;protocol:string;better:boolean}>(`select o.metric,o.protocol,p.id,p.version,o.value>p.value better
         from observations o cross join lateral (
-          select p.workout,p.value from observations p join workouts b on b.id=p.workout
+          select b.id,b.version,p.value from observations p left join workouts b on b.id=p.workout
           where (p.club,p.athlete,p.metric,p.protocol)=(o.club,o.athlete,o.metric,o.protocol) and p.performed_at<o.performed_at
-            and b.status='completed' and b.private_provider is null and ((b.visibility='club' and p.visibility='club') or $2='private')
+            and (p.workout is null or (b.status='completed' and b.private_provider is null))
+            and ($2='private' or (p.visibility='club' and (p.workout is null or b.visibility='club')))
           order by p.value desc,p.performed_at desc limit 1
-        ) p join workouts b on b.id=p.workout where o.workout=$1
+        ) p where o.workout=$1
           and o.protocol in ('strict-v1','tested-v1','estimated-v1')`,[id,current.visibility]),
       current.occurrence?db.query<Dependency>(`select w.id,w.version from occurrences o
         join occurrences member on member.group_workout=o.group_workout and member.club=o.club
@@ -175,7 +176,8 @@ export async function writeWorkoutRecap(c:ClubContext,id:string,version:number,r
         where o.id=$1 and w.athlete<>$2 and w.status='completed' and w.visibility='club' and w.private_provider is null`,[current.occurrence,c.athlete]):{rows:[]}
     ]);
     const records=prs.rows.filter(row=>row.better&&Object.hasOwn(standards,row.metric)&&["load","reps"].includes(standards[row.metric as Metric].type));
-    const dependencies=[...new Map([...past.rows,...records,...partners.rows].map(({id,version})=>[id,{id,version}])).values()];
+    const recordWorkouts=records.flatMap(({id,version})=>id!==null&&version!==null?[{id,version}]:[]);
+    const dependencies=[...new Map([...past.rows,...recordWorkouts,...partners.rows].map(({id,version})=>[id,{id,version}])).values()];
     const recap=await generateWorkoutRecap({workout:recapFacts(input),units:{load:metric?"kg":"lb",distance:metric?"km":"mi"},
       recent:past.rows.map(row=>({volume:round(fromGrams(row.volume,input.units)),distance:round(fromMillimeters(row.distance,input.units))})),
       records:records.map(row=>({movement:row.metric,protocol:row.protocol})),partners:partners.rows.length});

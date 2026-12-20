@@ -39,7 +39,8 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     await expect.poll(async()=>(await read<RecapView>(get(owner,"workout-recap",privateWorkout.id))).recap?.analysis).toContain("850 lb");
     expect((await get(guest,"workout-recap",privateWorkout.id)).status()).toBe(404);
     expect((await get(guest,"workout-recap-card",privateWorkout.id)).status()).toBe(404);
-    const present=await start("Tuesday Bench Club",90);
+    await read(post(owner,"test",{metric:"bench-press",value:200,units:"imperial",date:"2020-01-01",visibility:"club"}));
+    const present=await start("Tuesday Bench Club",110);
     await page.goto(`/train/session/${present.id}`);
     await page.getByRole("button",{name:"Complete set 1",exact:true}).press("Enter");
     await page.getByRole("button",{name:"Finish workout",exact:true}).press("Enter");
@@ -49,6 +50,7 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     const quip="The bench press made it onto the clubhouse ledger. No paperwork required.";
     await expect(page.getByText(quip,{exact:true})).toBeVisible();
     await expect(page.getByText("The previous session logged 500 lb.",{exact:false})).toBeVisible();
+    await expect(page.getByText("New best",{exact:false})).toHaveCount(0);
     await expect(page.getByText("850 lb",{exact:false})).toHaveCount(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 
