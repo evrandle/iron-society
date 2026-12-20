@@ -40,6 +40,11 @@ it("groups matching work sets and cardio, skipping warmups and private free text
     {name:"Bench press",detail:"5×5 @ 185 lb"},{name:"Strength work",detail:"1×5 @ 70 lb"},{name:"Run",detail:"3 mi · 27:00"}
   ]);
 });
+it("does not pair total cardio distance with only part of its duration",()=>{
+  const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
+  const rows=[run,{...run,id:crypto.randomUUID(),distance:2,seconds:0}];
+  expect(cardHighlights(draft.parse({units:"imperial",rows}))).toEqual([{name:"Run",detail:"2 segments · 5 mi"}]);
+});
 it("shares the workout model override and falls back on a provider error or malformed recap",async()=>{
   vi.stubEnv("IRON_LLM_MODE","openai");
   vi.stubEnv("IRON_LLM_MODEL","test-model");

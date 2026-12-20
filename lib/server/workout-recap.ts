@@ -34,22 +34,26 @@ export function recapFacts(input:Draft){
 }
 export function cardHighlights(input:Draft){
   const metric=input.units==="metric";
-  const groups=new Map<string,{name:string;count:number;reps:number|null;load:number|null;seconds:number;distance:number}>();
+  const groups=new Map<string,{name:string;count:number;reps:number|null;load:number|null;seconds:number;distance:number;untimedDistance:boolean}>();
   for(const row of input.rows){
     if(!row.done||row.type==="warmup")continue;
     const name=movements.get(liftMetric(row.exercise))??(row.kind==="cardio"?"Cardio":"Strength work");
     const key=JSON.stringify([name,row.kind,row.kind==="strength"?row.reps:null,row.kind==="strength"?row.load:null]);
-    const group=groups.get(key)??{name,count:0,reps:row.kind==="strength"?row.reps:null,load:row.kind==="strength"?row.load:null,seconds:0,distance:0};
+    const group=groups.get(key)??{name,count:0,reps:row.kind==="strength"?row.reps:null,load:row.kind==="strength"?row.load:null,seconds:0,distance:0,untimedDistance:false};
     group.count++;
-    if(row.kind==="cardio"){group.seconds+=row.seconds??0;group.distance+=row.distance??0;}
+    if(row.kind==="cardio"){
+      group.seconds+=row.seconds??0;
+      group.distance+=row.distance??0;
+      group.untimedDistance||=!row.seconds&&!!row.distance;
+    }
     groups.set(key,group);
   }
   const ranked=[...groups.values()].sort((a,b)=>b.count-a.count||(b.load??0)-(a.load??0)||b.seconds-a.seconds);
   const names=new Set<string>();
   const distinct=ranked.filter(group=>!names.has(group.name)&&names.add(group.name));
-  return [...distinct,...ranked.filter(group=>!distinct.includes(group))].slice(0,4).map(({name,count,reps,load,seconds,distance})=>({
+  return [...distinct,...ranked.filter(group=>!distinct.includes(group))].slice(0,4).map(({name,count,reps,load,seconds,distance,untimedDistance})=>({
     name,detail:reps!==null?`${count}×${reps}${load?` @ ${recapNumber(load)} ${metric?"kg":"lb"}`:""}`:
-      [count>1?`${count} segments`:"",distance?`${recapNumber(distance)} ${metric?"km":"mi"}`:"",seconds?formatTime(seconds):""].filter(Boolean).join(" · ")
+      [count>1?`${count} segments`:"",distance?`${recapNumber(distance)} ${metric?"km":"mi"}`:"",seconds&&!untimedDistance?formatTime(seconds):""].filter(Boolean).join(" · ")
   }));
 }
 type Facts={
