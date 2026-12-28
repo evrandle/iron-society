@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { formatTime } from "@/lib/domain";
 import { recapNumber as amount,type workoutRecapCard } from "@/lib/server/workout-recap";
 
-export async function renderWorkoutCard({title,date,name,partners,records,highlights,stats,units,recap}:Awaited<ReturnType<typeof workoutRecapCard>>){
+export async function renderWorkoutCard({title,date,name,partners,records,exercises,stats,units,recap}:Awaited<ReturnType<typeof workoutRecapCard>>){
   const metric=units==="metric";
   const serif=await readFile(join(process.cwd(),"app/api/[[...path]]/DejaVuSerif.ttf"));
   const badges=[
@@ -13,7 +13,7 @@ export async function renderWorkoutCard({title,date,name,partners,records,highli
     {label:"WORK VOLUME",value:`${amount(stats.volume)} ${metric?"kg":"lb"}`},
     ...(stats.movingSeconds?[{label:`MOVING TIME · ${amount(stats.distance)} ${metric?"km":"mi"}`,value:formatTime(stats.movingSeconds)}]:[])
   ];
-  const image=new ImageResponse(
+  const layout=(
     <div style={{display:"flex",alignItems:"flex-start",width:"100%",height:"100%",color:"#102b24"}}>
       <div style={{display:"flex",flexDirection:"column",width:952,padding:"38px 50px",border:"2px solid #af8541",background:"#faf7ed"}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",borderBottom:"2px solid #af8541",paddingBottom:18}}>
@@ -29,11 +29,13 @@ export async function renderWorkoutCard({title,date,name,partners,records,highli
             <div style={{display:"flex",fontSize:16,letterSpacing:1}}>{label}</div>
           </div>)}
         </div>
-        {highlights.length>0&&<div style={{display:"flex",flexDirection:"column",gap:8,marginTop:24}}>
-          <div style={{display:"flex",fontSize:17,fontWeight:700,letterSpacing:3}}>SESSION HIGHLIGHTS</div>
-          {highlights.map(({name,detail},index)=><div key={index} style={{display:"flex",gap:18,justifyContent:"space-between",fontSize:24}}>
-            <div style={{display:"flex"}}>{name}</div>
-            <div style={{display:"flex",fontWeight:700}}>{detail}</div>
+        {exercises.length>0&&<div style={{display:"flex",flexDirection:"column",marginTop:24}}>
+          <div style={{display:"flex",fontSize:17,fontWeight:700,letterSpacing:3,marginBottom:8}}>COMPLETED EXERCISES</div>
+          {exercises.map(({name,details},index)=><div key={index} style={{display:"flex",gap:18,padding:"8px 0",borderBottom:"1px solid #e4ddce",fontSize:22}}>
+            <div style={{display:"flex",width:245,flexShrink:0,fontWeight:700,overflowWrap:"break-word"}}>{name}</div>
+            <div style={{display:"flex",minWidth:0,flex:1,flexWrap:"wrap",gap:"5px 9px",color:"#394c40"}}>
+              {details.map((detail,i)=><div key={i} style={{display:"flex"}}>{detail+(i<details.length-1?",":"")}</div>)}
+            </div>
           </div>)}
         </div>}
         {records.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:19}}>
@@ -48,11 +50,15 @@ export async function renderWorkoutCard({title,date,name,partners,records,highli
           {recap.quips.map((quip,index)=><div key={index} style={{display:"flex",fontSize:23,fontStyle:"italic",color:"#394c40",overflowWrap:"break-word"}}>{quip}</div>)}
         </div>}
       </div>
-    </div>,
-    {width:952,height:1800,fonts:[{name:"Ledger Serif",data:serif,weight:400,style:"normal"}]}
+    </div>
   );
-  const content=await sharp(Buffer.from(await image.arrayBuffer())).trim({background:"#00000000",threshold:0}).png().toBuffer();
-  const png=await sharp(content).extend({top:24,bottom:24,left:24,right:24,background:"#123b30"}).png().toBuffer();
-  return new Response(new Uint8Array(png),{headers:{"Content-Type":"image/png","Cache-Control":"private, no-store",
-    "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
+  let height=1100+exercises.reduce((extra,{details})=>extra+54+32*Math.floor((details.length-1)/3),0);
+  for(;;height*=2){
+    const image=new ImageResponse(layout,{width:952,height,fonts:[{name:"Ledger Serif",data:serif,weight:400,style:"normal"}]});
+    const content=await sharp(Buffer.from(await image.arrayBuffer())).trim({background:"#00000000",threshold:0}).png().toBuffer({resolveWithObject:true});
+    if(content.info.height===height)continue;
+    const png=await sharp(content.data).extend({top:24,bottom:24,left:24,right:24,background:"#123b30"}).png().toBuffer();
+    return new Response(new Uint8Array(png),{headers:{"Content-Type":"image/png","Cache-Control":"private, no-store",
+      "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
+  }
 }

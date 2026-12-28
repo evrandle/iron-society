@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { formatTime,fromGrams,fromMillimeters } from "../domain";
-import { draft,liftMetric,standards,strengthMovements,type Draft,type Metric } from "../training";
-import type { RecapView,WorkoutRecap } from "../view";
+import { draft,liftMetric,standards,strengthMovements,type Draft,type Metric,type SetRow } from "../training";
+import type { CompletedExercise,RecapView,WorkoutRecap } from "../view";
 import { summarize } from "../workout-math";
 import { throttle } from "./auth";
 import { db,Problem } from "./db";
@@ -32,29 +32,37 @@ export function recapFacts(input:Draft){
   }
   return {...recapStats(input),movements:[...groups.values()].slice(0,24)};
 }
-export function cardHighlights(input:Draft){
-  const metric=input.units==="metric";
-  const groups=new Map<string,{name:string;count:number;reps:number|null;load:number|null;seconds:number;distance:number;untimedDistance:boolean}>();
+export function completedExercises(input:Draft):CompletedExercise[]{
+  const metric=input.units==="metric",loadUnit=metric?"kg":"lb",distanceUnit=metric?"km":"mi";
+  const groups=new Map<string,{name:string;rows:SetRow[]}>();
+  const custom={strength:0,cardio:0};
   for(const row of input.rows){
-    if(!row.done||row.type==="warmup")continue;
-    const name=movements.get(liftMetric(row.exercise))??(row.kind==="cardio"?"Cardio":"Strength work");
-    const key=JSON.stringify([name,row.kind,row.kind==="strength"?row.reps:null,row.kind==="strength"?row.load:null]);
-    const group=groups.get(key)??{name,count:0,reps:row.kind==="strength"?row.reps:null,load:row.kind==="strength"?row.load:null,seconds:0,distance:0,untimedDistance:false};
-    group.count++;
-    if(row.kind==="cardio"){
-      group.seconds+=row.seconds??0;
-      group.distance+=row.distance??0;
-      group.untimedDistance||=!row.seconds&&!!row.distance;
+    if(!row.done)continue;
+    const name=movements.get(liftMetric(row.exercise));
+    const key=JSON.stringify([row.kind,name??row.exercise.toLowerCase()]);
+    let group=groups.get(key);
+    if(!group){
+      group={name:name??`Custom ${row.kind==="cardio"?"cardio":"lift"} ${++custom[row.kind]}`,rows:[]};
+      groups.set(key,group);
     }
-    groups.set(key,group);
+    group.rows.push(row);
   }
-  const ranked=[...groups.values()].sort((a,b)=>b.count-a.count||(b.load??0)-(a.load??0)||b.seconds-a.seconds);
-  const names=new Set<string>();
-  const distinct=ranked.filter(group=>!names.has(group.name)&&names.add(group.name));
-  return [...distinct,...ranked.filter(group=>!distinct.includes(group))].slice(0,4).map(({name,count,reps,load,seconds,distance,untimedDistance})=>({
-    name,detail:reps!==null?`${count}×${reps}${load?` @ ${recapNumber(load)} ${metric?"kg":"lb"}`:""}`:
-      [count>1?`${count} segments`:"",distance?`${recapNumber(distance)} ${metric?"km":"mi"}`:"",seconds&&!untimedDistance?formatTime(seconds):""].filter(Boolean).join(" · ")
-  }));
+  return [...groups.values()].map(({name,rows})=>{
+    const [first]=rows;
+    const warmup=(row:SetRow)=>row.type==="warmup"?" (warm-up)":"";
+    if(first.kind==="strength"&&rows.every(row=>row.load===first.load&&row.reps===first.reps&&warmup(row)===warmup(first))){
+      return {name,details:[`${rows.length}×${first.reps??0}${first.load?` @ ${recapNumber(first.load)} ${loadUnit}`:""}${warmup(first)}`]};
+    }
+    return {name,details:rows.map(row=>{
+      if(row.kind==="strength")return `${row.load?`${recapNumber(row.load)} ${loadUnit} × ${row.reps??0}`:`${row.reps??0} reps`}${warmup(row)}`;
+      const measures=[row.distance?`${recapNumber(row.distance)} ${distanceUnit}`:"",row.seconds?formatTime(row.seconds):""].filter(Boolean);
+      return `${measures.join(" · ")||"Segment logged"}${warmup(row)}`;
+    })};
+  });
+}
+export function recapExercises(saved:unknown){
+  const result=draft.safeParse(saved);
+  return result.success?completedExercises(result.data):[];
 }
 type Facts={
   workout:ReturnType<typeof recapFacts>;units:{load:string;distance:string};
@@ -122,7 +130,7 @@ async function visibleWorkout(c:ClubContext,id:string,card=false){
 export async function workoutRecap(c:ClubContext,id:string):Promise<RecapView>{
   const w=await visibleWorkout(c,id);
   const owner=w.athlete===c.athlete;
-  return {recap:w.recap,pending:owner&&w.pending,canRegenerate:owner&&!w.private_provider&&!!workoutAIProvider()};
+  return {recap:w.recap,exercises:w.private_provider?[]:recapExercises(w.draft),pending:owner&&w.pending,canRegenerate:owner&&!w.private_provider&&!!workoutAIProvider()};
 }
 export async function workoutRecapCard(c:ClubContext,id:string){
   const w=await visibleWorkout(c,id,true);
@@ -131,7 +139,7 @@ export async function workoutRecapCard(c:ClubContext,id:string){
   return {title:w.title,date:w.local_date,name:w.name,partners:w.partners??[],records:(w.records??[]).flatMap(metric=>{
     const label=movements.get(metric);
     return label?[label]:[];
-  }),highlights:cardHighlights(input),stats:recapStats(input),units:input.units,recap:w.recap};
+  }),exercises:completedExercises(input),stats:recapStats(input),units:input.units,recap:w.recap};
 }
 export async function requestWorkoutRecap(c:ClubContext,id:string){
   const w=await visibleWorkout(c,id);

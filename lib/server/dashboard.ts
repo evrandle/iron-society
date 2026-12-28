@@ -7,7 +7,7 @@ import type { ClubContext } from "./membership";
 import type { Feed,Workout } from "../view";
 import { groupFeedRows,type FeedRow } from "../group-sessions";
 import { feedPhotos } from "./club-history";
-import { visibleRecap } from "./workout-recap";
+import { recapExercises,visibleRecap } from "./workout-recap";
 
 const visibleObs=`from observations o join memberships m on m.club=o.club and m.athlete=o.athlete
   join athletes a on a.id=o.athlete where o.club=$1 and m.status='active' and (o.athlete=$2 or o.visibility='club')`;
@@ -38,7 +38,7 @@ export async function feed(c:ClubContext,cursor:string|null,session:string):Prom
     try { marker=feedCursor.parse(JSON.parse(Buffer.from(cursor,"base64url").toString())); }
     catch { throw new Problem(400,"Invalid feed cursor."); }
   }
-  const {rows}=await db.query<FeedRow>(`with visible as (
+  const {rows}=await db.query<FeedRow&{exercise_source:unknown}>(`with visible as (
     select f.workout,f.created_at,g.id group_id,coalesce(g.id,f.workout) post_id
     from feed_events f join workouts w on w.id=f.workout
     join memberships m on m.club=f.club and m.athlete=f.athlete and m.status='active'
@@ -51,7 +51,7 @@ export async function feed(c:ClubContext,cursor:string|null,session:string):Prom
   )
   select p.post_id,to_char(p.at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') post_at,
     g.title group_title,g.due::text group_due,v.workout id,w.title,w.athlete,w.performed_at,w.local_date::text,w.visibility,w.volume_g,w.distance_mm,
-    a.name,a.initials,${visibleRecap} recap,
+    a.name,a.initials,${visibleRecap} recap,case when w.private_provider is null then w.draft end exercise_source,
     (select count(*)::int from reactions r join memberships rm on rm.club=r.club and rm.athlete=r.athlete and rm.status='active' where r.workout=w.id and r.emoji='👏') as reactions,
     exists(select 1 from reactions r where r.workout=w.id and r.athlete=$2 and r.emoji='👏') as reacted,
     (select coalesce(jsonb_agg(x order by x.created_at),'[]') from (select co.id,co.body,ca.name,co.athlete,co.created_at from comments co
@@ -61,7 +61,7 @@ export async function feed(c:ClubContext,cursor:string|null,session:string):Prom
     from page p join visible v on v.post_id=p.post_id join workouts w on w.id=v.workout join athletes a on a.id=w.athlete
     left join group_workouts g on g.id=v.group_id
     order by p.at desc,p.post_id desc,v.created_at,v.workout`,[c.id,c.athlete,marker?.at??null,marker?.id??null]);
-  const page=groupFeedRows(rows),last=page[11];
+  const page=groupFeedRows(rows.map(({exercise_source,...row})=>({...row,exercises:recapExercises(exercise_source)}))),last=page[11];
   const items=page.slice(0,12).map(p=>p.item);
   const results=items.flatMap(item=>item.group?item.group.results:[item]);
   const byWorkout=new Map(results.map(item=>[item.id,item]));

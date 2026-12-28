@@ -1,10 +1,17 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
 import { api } from "@/lib/client";
-import type { RecapView,WorkoutRecap } from "@/lib/view";
+import type { CompletedExercise,RecapView,WorkoutRecap } from "@/lib/view";
 
 export function RecapText({recap}:{recap:WorkoutRecap}){
   return <div className="recap-copy"><p>{recap.analysis}</p>{recap.quips.map((quip,index)=><p key={index}><em>{quip}</em></p>)}</div>;
+}
+
+export function ExerciseLedger({exercises}:{exercises:CompletedExercise[]}){
+  if(!exercises.length)return null;
+  return <ul className="recap-exercises" aria-label="Completed exercises">
+    {exercises.map(({name,details},index)=><li key={index}><strong>{name}</strong><span>{details.join(", ")}</span></li>)}
+  </ul>;
 }
 
 function download(file:File){
@@ -78,7 +85,8 @@ export function WorkoutRecapSection({club,id}:{club:string;id:string}){
   }
   return <div className="workout-recap">
     <h3>Workout recap</h3>
-    {data?.recap?<RecapText recap={data.recap}/>:!pending&&<p className="meta">No written recap available. The card still includes the workout stats.</p>}
+    {data?.recap?<RecapText recap={data.recap}/>:!pending&&<p className="meta">No written recap available. The card still includes the workout stats and completed exercises.</p>}
+    {data&&<ExerciseLedger exercises={data.exercises}/>}
     {pending&&<p role="status" className="meta">Writing recap…</p>}
     <div className="actions">
       {data?.canRegenerate&&<button type="button" className="button" disabled={pending} onClick={()=>void regenerate()}>{data.recap?"Regenerate recap":"Generate recap"}</button>}

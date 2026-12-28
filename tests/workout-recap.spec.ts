@@ -48,6 +48,7 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     await page.getByLabel("Workout visibility").selectOption("club");
     await page.getByRole("button",{name:"Confirm Finish",exact:true}).press("Enter");
     await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
+    await expect(page.getByRole("list",{name:"Completed exercises"})).toContainText("1×5 @ 110 lb");
     const quip="The bench press made it onto the clubhouse ledger. No paperwork required.";
     await expect(page.getByText(quip,{exact:true})).toBeVisible();
     await expect(page.getByText("The previous session logged 500 lb.",{exact:false})).toBeVisible();
@@ -79,9 +80,11 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     expect((await post(guest,"workout-recap",{id:present.id})).status()).toBe(404);
     await guestPage.goto(`/train/session/${present.id}`);
     await expect(guestPage.getByText(quip,{exact:true})).toBeVisible();
+    await expect(guestPage.getByRole("list",{name:"Completed exercises"})).toContainText("1×5 @ 110 lb");
     await expect(guestPage.getByRole("button",{name:"Regenerate recap"})).toHaveCount(0);
     await guestPage.goto(`/home/club/${club}`);
     await expect(guestPage.getByText("The previous session logged 500 lb.",{exact:false})).toBeVisible();
+    await expect(guestPage.locator("article").filter({hasText:"Tuesday Bench Club"}).getByRole("list",{name:"Completed exercises"})).toContainText("1×5 @ 110 lb");
     await expect(guestPage.getByText("Secret session")).toHaveCount(0);
 
     // Hiding the comparison source also removes its text from the already-generated public recap.
@@ -100,6 +103,7 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     expect(fallback.height).toBeLessThan(image.height!);
     await page.reload();
     await expect(page.getByText("No written recap available.",{exact:false})).toBeVisible();
+    await expect(page.getByRole("list",{name:"Completed exercises"})).toContainText("1×5 @ 110 lb");
     const requested=page.waitForResponse(response=>response.url().includes("/api/workout-recap?")&&response.request().method()==="POST");
     await page.getByRole("button",{name:"Generate recap",exact:true}).press("Enter");
     expect((await requested).status()).toBe(202);
@@ -133,4 +137,37 @@ test("finish, share and regenerate a recap at 360px without leaking private work
       expect((await card()).equals(visibleBadge)).toBe(true);
     }finally{await db.end();}
   }finally{await guestContext.close();}
+});
+
+test("long workout cards fit every completed exercise without exposing raw draft fields",async({request})=>{
+  const login=await request.post("/api/demo-login",{data:{email:"eli@iron.example"},headers:{"X-Forwarded-For":"192.0.2.149"}});
+  expect(login.ok()).toBe(true);
+  const {id:club}=await read<{id:string}>(request.post("/api/create-club",{data:{name:"Full Exercise Ledger",timezone:"UTC"}}));
+  const post=(action:string,data:object)=>request.post(`/api/${action}?club=${club}`,{data});
+  const get=(action:string,id:string)=>request.get(`/api/${action}?club=${club}&id=${id}`);
+  const {id}=await read<{id:string}>(post("start",{title:"Long exercise ledger",units:"imperial",operation:randomUUID(),
+    exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5,load:185}]}));
+  try{
+    const {draft,version}=await read<FullWorkout>(get("workout",id));
+    const bench={...draft.rows[0],done:true};
+    const rows=[bench,...Array.from({length:159},(_,i)=>({...bench,id:randomUUID(),exercise:`Private custom nickname ${i}`,instructions:"Secret cue"}))];
+    await read(post("finish",{id,version,visibility:"club",operation:randomUUID(),draft:{...draft,rows,note:"Secret note"}}));
+    const result=await read<RecapView>(get("workout-recap",id));
+    expect(result.exercises).toHaveLength(160);
+    expect(result.exercises.at(-1)).toEqual({name:"Custom lift 159",details:["1×5 @ 185 lb"]});
+    const feed=await read<{items:unknown[]}>(request.get(`/api/feed?club=${club}`));
+    expect(feed.items).toEqual([expect.objectContaining({id,exercises:result.exercises})]);
+    for(const payload of [result,feed])expect(JSON.stringify(payload)).not.toMatch(/Private custom nickname|Secret cue|Secret note|exercise_source/);
+    const png=await get("workout-recap-card",id);
+    expect(png.ok()).toBe(true);
+    const image=sharp(await png.body());
+    const {width,height}=await image.metadata();
+    expect(width).toBe(1000);
+    expect(height).toBeGreaterThan(6_000);
+    // The bottom gold rule is present, not replaced by a crop through the ledger.
+    const pixel=await image.extract({left:500,top:height!-25,width:1,height:1}).removeAlpha().raw().toBuffer();
+    expect([...pixel]).toEqual([175,133,65]);
+  }finally{
+    await read(post("discard",{id}));
+  }
 });
