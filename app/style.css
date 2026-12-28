@@ -103,6 +103,10 @@ svg{flex-shrink:0;vertical-align:middle}
 .recap-copy{margin:10px 0;padding-left:12px;border-left:2px solid var(--gold);overflow-wrap:anywhere}
 .recap-copy p:last-child{margin-bottom:0}
 .recap-copy em{color:var(--forest);font-family:var(--serif)}
+.recap-exercises{list-style:none;margin:12px 0;padding:0;font-size:.85rem;line-height:1.4}
+.recap-exercises li{display:flex;flex-wrap:wrap;gap:2px 12px;padding:6px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.recap-exercises li>strong{flex:1 1 9rem;min-width:0;color:var(--forest)}
+.recap-exercises li>span{flex:2 1 13rem;min-width:0;color:var(--muted)}
 .recap-share{margin-top:8px}
 .workout-recap .actions>.recap-share{margin-top:0}
 .comment-toggle{display:flex;align-items:center;gap:4px;min-height:44px;padding:0 6px;border:0;background:none;color:var(--forest);font-size:.86rem}

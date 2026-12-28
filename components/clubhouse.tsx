@@ -6,7 +6,7 @@ import { formatTime,fromGrams,fromMillimeters } from "@/lib/domain";
 import { formatTrainingLoad } from "@/lib/training";
 import type { Action,Club,Dashboard,Feed,FeedItem,Meetup,Occurrence,Profile,Workout } from "@/lib/view";
 import { PhotoGallery } from "./workout-photos";
-import { RecapText,ShareWorkout } from "./workout-recap";
+import { ExerciseLedger,RecapText,ShareWorkout } from "./workout-recap";
 import { dayLabel,Empty,Form,formatNumber,Header,Icon,initials,Link,useRevealHeading,value } from "./common";
 import { WorkoutDesigner } from "./plans";
 
@@ -32,6 +32,7 @@ function ActivityPost({item,club,profile,action,grouped=false}:{item:FeedItem;cl
       <div className="post-top"><strong>{item.name}</strong><span>{dayLabel(item.performed_at)}</span></div>
       {!grouped&&<p>{item.title}</p>}{totals&&<div className="meta">{totals}</div>}
       {item.recap&&<RecapText recap={item.recap}/>}
+      {item.exercises&&<ExerciseLedger exercises={item.exercises}/>}
       {!!item.photos?.length&&<PhotoGallery photos={item.photos}/>}
       {item.prs.length>0&&<span className="tag record"><Icon name="record" size={14}/> Personal record · {item.prs.join(", ").replaceAll("-"," ")}</span>}
       <div className="post-controls">
