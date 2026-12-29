@@ -79,8 +79,13 @@ test("links Telegram, clarifies and logs notes, attaches photos and sends recap 
     await expect.poll(()=>deliveries.filter(d=>d.method==="sendDocument").length).toBe(1);
     expect(deliveries.find(d=>d.method==="sendDocument")!.body.includes(Buffer.from([137,80,78,71,13,10,26,10]))).toBe(true);
     expect(deliveries.find(d=>d.method==="sendDocument")!.body.toString()).toContain("name=\"caption\"");
+    const previewResponse=await post("start?club="+club,{operation:randomUUID(),title:"Unstarted preview",units:"imperial",deferStart:true,
+      exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5}]});
+    expect(previewResponse.status()).toBe(200);
+    const preview=await previewResponse.json();
     expect((await send(message({photo:[{file_id:"test",width:1700,height:900}]}))).status()).toBe(200);
-    expect(messages().at(-1).text).toContain("Photo attached");
+    expect(messages().at(-1).text).toContain("/train/session/"+id);
+    expect((await post("discard?club="+club,{id:preview.id})).status()).toBe(200);
     expect((await send(message({caption:"After the run",photo:[{file_id:"test",width:1700,height:900}]}))).status()).toBe(200);
     const result=await (await page.request.get(base+`/api/workout-photos?club=${club}&id=${id}`)).json();
     expect(result.photos.map((p:{caption:string})=>p.caption)).toEqual(["","After the run"]);
@@ -88,15 +93,18 @@ test("links Telegram, clarifies and logs notes, attaches photos and sends recap 
     expect(await sharp(pixels).metadata()).toMatchObject({width:1600,format:"jpeg"});
     expect((await sharp(pixels).metadata()).exif).toBeUndefined();
 
-    const started=await (await post("start?club="+club,{operation:randomUUID(),title:"Web finish",units:"imperial",
+    const started=await (await post("start?club="+club,{operation:randomUUID(),title:"Web finish",units:"imperial",deferStart:true,
       exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5}]})).json();
     await send(message({text:"bench 185x5; unclear"}));
     const choice=messages().at(-1).reply_markup.inline_keyboard[0][0].callback_data;
     expect((await send({callback_query:{id:"choice",data:choice,from:{id:chat},message:{chat:{id:chat,type:"private"}}}})).status()).toBe(200);
     expect(messages().at(-1).text).toContain("Added to unfinished workout: 1");
     const workout=await (await page.request.get(base+`/api/workout?club=${club}&id=${started.id}`)).json();
+    expect(workout.started_at).toBeNull();
+    expect((await send(message({photo:[{file_id:"test",width:1700,height:900}]}))).status()).toBe(200);
+    expect(messages().at(-1).text).toContain("/train/session/"+started.id);
     workout.draft.rows[0]={...workout.draft.rows[0],done:true,load:185};
-    const finish={id:started.id,version:workout.version,draft:workout.draft,visibility:"private",operation:randomUUID()};
+    const finish={id:started.id,version:workout.version,draft:workout.draft,visibility:"private",operation:randomUUID(),startedAt:new Date().toISOString()};
     expect((await post("finish?club="+club,finish)).status()).toBe(200);
     await expect.poll(()=>deliveries.filter(d=>d.method==="sendDocument").length).toBe(2);
     expect((await post("finish?club="+club,finish)).status()).toBe(200);

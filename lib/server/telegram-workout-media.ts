@@ -14,8 +14,11 @@ export async function attachTelegramPhoto(client:PoolClient,club:ClubContext,upd
   const variants=update.photo!.filter(p=>(p.file_size??0)<=photoSize).sort((a,b)=>b.width*b.height-a.width*a.height);
   if(!variants.length)throw new Problem(413,"Photos must be 4 MB or smaller.");
   const {rows:[workout]}=await client.query<{id:string}>(`select id from workouts
-    where club=$1 and athlete=$2 and status in ('active','completed') and private_provider is null
-    order by (status='active') desc, started_at desc nulls last, performed_at desc, id limit 1`,[club.id,club.athlete]);
+    where club=$1 and athlete=$2 and private_provider is null
+      and (status='completed' or (status='active' and
+        (started_at is not null or draft->'rows' @> '[{"done":true}]'::jsonb)))
+    order by (status='active') desc, case when status='active' then started_at end desc nulls last,
+      performed_at desc, id limit 1`,[club.id,club.athlete]);
   if(!workout)throw new Problem(404,"Log a workout first, then send its photo.");
   const file=await telegramRequest(config,"getFile",{file_id:variants[0].file_id}) as {file_path?:string;file_size?:number}|undefined;
   if(!file?.file_path||!/^photos\/[\w.-]+$/.test(file.file_path))throw new Problem(400,"Couldn’t download this photo. Try sending it again.");
