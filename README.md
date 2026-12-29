@@ -47,6 +47,12 @@ Open **Connections** (in **More** on mobile). The web app works without provider
 | Oura | Blocked; no live connector | [OAuth app and scope approval](https://cloud.ouraring.com/v2/docs) and testing. |
 | Apple Health | Pairing and import API verified against synthetic payloads; native source supplied | macOS/Xcode signing, an entitled iPhone and hardware verification; the widget deliberately contains no health or club data. |
 
+### Configure Telegram
+
+Set `IRON_TELEGRAM_BOT_TOKEN` for @IronSocietyBot and a separate random `IRON_TELEGRAM_WEBHOOK_SECRET` (32–256 letters, digits, underscores or hyphens). Use the public HTTPS app origin in `IRON_PUBLIC_URL`; register `/api/telegram/webhook` with Telegram's `setWebhook`, passing the webhook secret as `secret_token` and allowing `message` and `callback_query` updates.
+
+Members link or unlink their private chat in **Connections → Telegram**. Send workout results such as `bench 185x5x3`, answer clarifications, or use `/cancel` to discard unresolved notes. Like SMS, results can add to an unfinished or scheduled workout; send `/finish` to complete it. Photos with an optional caption go to your current or most recent manually logged workout in your most recently joined club. Linked members receive a recap and PNG when they finish in the app or bot.
+
 ## Five-minute walkthrough
 
 1. As Alex, open Home and choose **Start scheduled workout** to log today's strength session. Check off a set; open Calendar and use **Resume workout** to return to your draft.

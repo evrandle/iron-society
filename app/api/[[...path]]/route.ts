@@ -24,6 +24,8 @@ import { phoneNumber,smsConfig } from "@/lib/server/twilio";
 import { removeSmsPhone,requestSmsCode,smsPhone,verifySmsCode } from "@/lib/server/sms-phones";
 import { requestWorkoutRecap,visibleRecap,workoutRecap,workoutRecapCard,writeWorkoutRecap } from "@/lib/server/workout-recap";
 import { renderWorkoutCard } from "./workout-card";
+import { createTelegramLink,telegramStatus,unlinkTelegram } from "@/lib/server/telegram-logging";
+import { completeWorkoutRecap } from "@/lib/server/telegram-workout-media";
 
 export const dynamic="force-dynamic";
 const cookie="iron_login";
@@ -127,6 +129,12 @@ async function run(request:NextRequest) {
         clubs:actor?await clubsFor(actor.id):[]});
     }
     if(!actor) throw new Problem(401,"Sign in to continue.");
+    if(!post&&action==="telegram-status")return reply(await telegramStatus(actor.id));
+    if(post&&action==="telegram-unlink")return reply(await unlinkTelegram(actor.id));
+    if(post&&action==="telegram-link"){
+      if(!actor.onboarded)throw new Problem(403,"Set up your Iron Society profile first.");
+      return reply(await createTelegramLink(actor.id));
+    }
     if(post&&["sms-request","sms-verify","sms-remove"].includes(action)){
       if(action==="sms-remove")return reply(await removeSmsPhone(actor.id));
       const config=smsConfig();
@@ -262,7 +270,7 @@ async function run(request:NextRequest) {
         case "edit": {
           const input=(action==="edit"?editInput:finishInput).parse(body);
           const saved=await saveFinished(c,input,action==="edit");
-          after(()=>writeWorkoutRecap(c,input.id,saved.version));
+          after(()=>action==="finish"?completeWorkoutRecap(c,input.id,saved.version):writeWorkoutRecap(c,input.id,saved.version));
           return reply(saved);
         }
         case "workout-recap": {

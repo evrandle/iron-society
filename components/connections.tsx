@@ -6,17 +6,36 @@ import { Form,Header,Link } from "./common";
 
 export function Connections({club,refresh}:{club:string;refresh:()=>Promise<void>}){
   const [view,setView]=useState<ConnectionsView|null>(null),[error,setError]=useState(""),[code,setCode]=useState("");
+  const [telegram,setTelegram]=useState<{configured:boolean;linked:boolean}|null>(null);
   useEffect(()=>{
     let active=true;
     api<ConnectionsView>("connections",club).then(r=>{if(active)setView(r);}).catch(e=>{if(active)setError(e.message);});
     return()=>{active=false;};
   },[club]);
+  useEffect(()=>{
+    let active=true;
+    const load=()=>api<{configured:boolean;linked:boolean}>("telegram-status").then(status=>{
+      if(active)setTelegram(status);
+    }).catch(()=>undefined);
+    void load();
+    window.addEventListener("focus",load);
+    return()=>{active=false;window.removeEventListener("focus",load);};
+  },[]);
   const reload=async()=>{setView(await api<ConnectionsView>("connections",club));setError("");void refresh().catch(()=>undefined);};
   const auth=typeof window!=="undefined"?new URLSearchParams(window.location.search).get("strava"):null;
   return <><Header title="Connections" kicker="PRIVATE TRAINING IMPORTS" description="Import workouts from a device or service. Connected activity stays private and does not feed club standings."/>
     {auth==="connected"&&<p role="status">Strava connected. Retry sync to import your recent activities.</p>}
     {auth==="denied"&&<p role="status">Strava permission was not granted; nothing was connected.</p>}
     {error&&<p role="alert">{error}</p>}{!view&&!error&&<p>Loading connections…</p>}
+    {telegram&&(telegram.configured||telegram.linked)&&<section className="card card-pad">
+      <h2>Telegram</h2>
+      <p>{telegram.linked?"Linked":"Not linked"} · Log workouts and attach photos in a private chat with @IronSocietyBot.</p>
+      {telegram.linked?<Form label="Unlink Telegram" submit={async()=>{
+        await api("telegram-unlink",undefined,{});setTelegram({...telegram,linked:false});
+      }}/>:<Form label="Connect Telegram" submit={async()=>{
+        const {url}=await api<{url:string}>("telegram-link",undefined,{});window.location.assign(url);
+      }}/>}
+    </section>}
     {view&&(["strava","apple-health"] as const).map(provider=>{
       const conn=view.connections.find(c=>c.provider===provider);
       const strava=provider==="strava";

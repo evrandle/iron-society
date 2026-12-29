@@ -16,8 +16,8 @@ export const profileInput = z.object({ name:z.string().trim().min(1).max(70), in
   timezone, units, days:z.array(z.number().int().min(1).max(7)).max(7), sharing });
 export const clubInput = z.object({ name:z.string().trim().min(1).max(70), timezone });
 export const membershipInput = z.object({ athlete:uuid, operation:z.enum(["member","commissioner","remove","transfer"]) });
-export async function clubsFor(athlete: string): Promise<ClubContext[]> {
-  const { rows } = await db.query<ClubContext>(
+export async function clubsFor(athlete: string,client:Pick<typeof db,"query">=db): Promise<ClubContext[]> {
+  const { rows } = await client.query<ClubContext>(
     `select c.*,m.role,m.athlete from clubs c join memberships m on m.club=c.id
      where m.athlete=$1 and m.status='active' order by m.created_at,c.id`,[athlete]);
   return rows;
