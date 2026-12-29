@@ -21,6 +21,8 @@ export default function Society(){
   const path=usePathname();
   const selected=path.split("/")[1]||"home";
   const workoutId=path.match(/^\/train\/session\/([\w-]+)$/)?.[1];
+  const plannedRoute=path.match(/^\/calendar\/([\w-]+)\/(\d{4}-\d{2}-\d{2})\/([\w-]+)$/);
+  const plannedWeek=plannedRoute&&DateTime.fromISO(plannedRoute[2]).startOf("week").toISODate();
   const invite=selected==="invite"?path.split("/")[2]??"":undefined;
   const [boot,setBoot]=useState<Bootstrap|null>(null),[clubId,setClubId]=useState(""),[snapshot,setData]=useState<{scope:string;data:Dashboard}|null>(null);
   const [previousHomeClub,setPreviousHomeClub]=useState<string>();
@@ -66,7 +68,7 @@ export default function Society(){
     return()=>{active=false;};
   },[actorId,workoutId,offline]);
   const sessionRoute=workoutRoute?.id===workoutId?workoutRoute:null;
-  const homeClub=boot?.clubs.find(item=>item.id===path.match(/^\/home\/club\/([\w-]+)$/)?.[1])?.id;
+  const homeClub=boot?.clubs.find(item=>item.id===(plannedRoute?.[1]??path.match(/^\/home\/club\/([\w-]+)$/)?.[1]))?.id;
   if(homeClub!==previousHomeClub){
     setPreviousHomeClub(homeClub);
     if(homeClub)setClubId(homeClub);
@@ -77,7 +79,7 @@ export default function Society(){
   const data=snapshot?.scope===scope?snapshot?.data??null:null;
   const role=data?.members.find(item=>item.id===actorId)?.role;
   const club=activeClub&&role?{...activeClub,role}:activeClub;
-  const calendarWeek=selected==="calendar"?startWeek:"";
+  const calendarWeek=selected==="calendar"?(plannedWeek||startWeek):"";
   const refresh=useCallback(async()=>{
     if(!scope) return;
     const request=++latestRequest.current;
@@ -157,7 +159,8 @@ export default function Society(){
          !data?<State title={selected==="progress"?"Loading Progress…":"Opening the clubhouse…"}><p>Loading training data.</p></State>:
          selected==="design"?<WorkoutDesigner key={`${profile.id}:${club.id}`} club={club.id} today={data.today} profile={profile} action={action} start={start} onPlaced={onPlaced} workoutText={boot.workoutText} members={data.members}/>:
          selected==="train"?<Train key={`${club.id}:${path}`} initialTab={path==="/train/templates"?"templates":"planned"} club={club.id} data={data} profile={profile} action={action} start={start} onPlaced={onPlaced} workoutText={boot.workoutText}/>:
-         selected==="calendar"?<Calendar data={data} profile={profile} startWeek={startWeek} setWeek={setWeek} action={action} start={start}/>:
+         selected==="calendar"?<Calendar key={plannedRoute?.[3]} data={data} profile={profile} startWeek={calendarWeek}
+           initialOccurrence={plannedRoute?.[3]} setWeek={week=>{if(plannedRoute) navigate("/calendar");setWeek(week);}} action={action} start={start}/>:
          selected==="progress"?<>{staleProgress&&<State title="Could not refresh Progress"><p>Showing your last loaded results.</p>{retryButton}</State>}<Progress data={data} profile={profile} action={action} zone={club.timezone}/></>:
          selected==="club"?<Clubhouse key={club.id} data={data} profile={profile} club={club} member={path.split("/")[3]} action={action}/>:
          selected==="settings"?<><Header kicker="MEMBER PREFERENCES" title="Settings" description="Manage what the club sees and take your data with you."/><Settings key={club.id} profile={profile} club={club} action={action} sms={boot.sms} onProfile={reloadBoot} signOut={signOut} onDelete={canDelete?deleteAccount:undefined} onLeave={async()=>{selectClub("");await reloadBoot();navigate("/home");}}/></>:
