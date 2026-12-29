@@ -20,7 +20,9 @@ export async function POST(request:Request){
     if(completed)after(()=>completeWorkoutRecap(completed.club,completed.id,completed.version));
     if(update.callback)await telegramRequest(config,"answerCallbackQuery",{callback_query_id:update.callback.id}).catch(()=>undefined);
     if(reply)await telegramRequest(config,"sendMessage",{chat_id:update.chat,text:reply.text,
-      link_preview_options:{is_disabled:true},reply_markup:reply.buttons?{inline_keyboard:reply.buttons}:undefined});
+      link_preview_options:{is_disabled:true},reply_markup:reply.buttons?{inline_keyboard:reply.buttons}:
+        reply.contactKeyboard==="request"?{keyboard:[[{text:"Share my phone number",request_contact:true}]],resize_keyboard:true,one_time_keyboard:true}:
+        reply.contactKeyboard==="remove"?{remove_keyboard:true}:undefined});
     return new Response(null,{status:200});
   }catch{
     console.error("Iron Society could not process a Telegram update.");

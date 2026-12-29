@@ -2,12 +2,15 @@ import { expect,test } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { Pool } from "pg";
 import sharp from "sharp";
 
 test("links Telegram, clarifies and logs notes, attaches photos and sends recap cards",async({page})=>{
   const secret="synthetic_telegram_webhook_secret_44";
   const chat=12_000_000+Math.floor(Math.random()*1_000_000_000);
   let updateId=2_000_000+Math.floor(Math.random()*1_000_000_000);
+  const db=new Pool({connectionString:process.env.DATABASE_URL??"postgresql://iron:iron_local@127.0.0.1:54328/iron_society"});
+  const phone="+12025550184";
   const deliveries:{method:string;body:Buffer}[]=[];
   const photo=await sharp({create:{width:1700,height:900,channels:3,background:"green"}})
     .withMetadata({orientation:1}).jpeg().toBuffer();
@@ -102,9 +105,25 @@ test("links Telegram, clarifies and logs notes, attaches photos and sends recap 
     await send(message({text:"bench 185x5"}));
     expect(messages().at(-1).text).toContain("Connect Telegram");
     expect(deliveries.filter(d=>d.method==="sendDocument")).toHaveLength(2);
+
+    await db.query("insert into sms_phones(athlete,phone) select id,$1 from athletes where email='eli@iron.example'",[phone]);
+    const share=(phone_number:string,user_id?:number)=>send(message({contact:{phone_number,user_id}}));
+    await send(message({text:"/start"}));
+    expect(messages().at(-1).reply_markup.keyboard).toEqual([[{text:"Share my phone number",request_contact:true}]]);
+    for(const outcome of [()=>share(phone,chat+1),()=>share(phone),()=>share("+12025550185",chat)]){
+      expect((await outcome()).status()).toBe(200);
+      expect(messages().at(-1)).toMatchObject({text:expect.stringContaining("No match was found"),reply_markup:{remove_keyboard:true}});
+    }
+    expect(await (await page.request.get(base+"/api/telegram-status")).json()).toMatchObject({linked:false});
+    expect((await share("1 (202) 555-0184",chat)).status()).toBe(200);
+    expect(messages().at(-1)).toMatchObject({text:expect.stringContaining("Telegram is connected"),reply_markup:{remove_keyboard:true}});
+    await openConnections();
+    await page.getByRole("button",{name:"Unlink Telegram"}).click();
+    await expect(page.getByRole("button",{name:"Connect Telegram"})).toBeVisible();
   }finally{
     app.kill();
     provider.closeAllConnections();
     provider.close();
+    try{await db.query("delete from sms_phones where phone=$1",[phone]);}finally{await db.end();}
   }
 });

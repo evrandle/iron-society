@@ -5,7 +5,7 @@ import { digest,throttle,token } from "./auth";
 import { db,now,Problem,transaction } from "./db";
 import { clubsFor,type ClubContext } from "./membership";
 import { smsClub } from "./sms-inbound";
-import { telegramConfig,type TelegramConfig,type TelegramReply,type TelegramUpdate } from "./telegram";
+import { telegramConfig,telegramPhone,type TelegramConfig,type TelegramReply,type TelegramUpdate } from "./telegram";
 import { parseWorkoutText,prescribedMovements,workoutTextAvailable } from "./workout-text";
 import { finishTextWorkout,saveTextWorkout,smsWorkoutTarget,type TextWorkoutTarget } from "./workouts";
 
@@ -13,6 +13,7 @@ type Actor={id:string;units:Draft["units"];sharing:"club"|"private"};
 type Pending={key:string;club:string;target:TextWorkoutTarget;received:string;expires:number;text:string;result:TextResult;replies:string[]};
 type Linked=Actor&{clarification:Pending|null};
 type Reply=TelegramReply&{completed?:{club:ClubContext;id:string;version:number}};
+const connected="Telegram is connected. Send workout results such as bench 185x5x3, or send a workout photo.";
 
 export async function telegramStatus(athlete:string){
   const result=await db.query("select 1 from telegram_links where athlete=$1",[athlete]);
@@ -53,6 +54,18 @@ async function redeem(client:PoolClient,chat:number,code:string){
   return true;
 }
 
+async function linkByPhone(client:PoolClient,chat:number,phone:string){
+  const {rows:[candidate]}=await client.query<{athlete:string}>("select athlete from sms_phones where phone=$1",[phone]);
+  if(!candidate)return false;
+  await client.query("select id from athletes where id=$1 for update",[candidate.athlete]);
+  const linked=await client.query(`insert into telegram_links(athlete,chat_id)
+    select p.athlete,$3 from sms_phones p join athletes a on a.id=p.athlete
+    where p.athlete=$1 and p.phone=$2 and a.onboarded
+      and exists(select 1 from memberships m where m.athlete=p.athlete and m.status='active')
+    on conflict do nothing`,[candidate.athlete,phone,chat]);
+  return !!linked.rowCount;
+}
+
 function prompt(pending:Pending):Reply{
   const issues=pending.result.issues.slice(0,6).join("\n");
   const understood=pending.result.exercises.length>0;
@@ -71,12 +84,18 @@ export async function handleTelegram(update:TelegramUpdate,config:TelegramConfig
     await client.query("delete from telegram_receipts where received_at<now()-interval '7 days'");
     const settings=new URL("/connections",config.origin);
     const start=update.text?.trim().match(/^\/start(?:@IronSocietyBot)? ([\w-]{43})$/i);
-    if(start)return {text:await redeem(client,update.chat,start[1])?
-      "Telegram is connected. Send workout results such as bench 185x5x3, or send a workout photo.":
+    if(start)return {contactKeyboard:"remove",text:await redeem(client,update.chat,start[1])?connected:
       `This link is expired, used, or unavailable. Get a new link in Iron Society Connections: ${settings}`};
     const {rows:[member]}=await client.query<Linked>(`select a.id,a.units,a.sharing,l.clarification from telegram_links l
       join athletes a on a.id=l.athlete where l.chat_id=$1 and a.onboarded`,[update.chat]);
-    if(!member)return {text:`Connect Telegram from Iron Society first: ${settings}`};
+    if(update.contact){
+      if(member)return {text:"Telegram is already connected.",contactKeyboard:"remove"};
+      const phone=update.ownContact?telegramPhone(update.contact.phone_number):undefined;
+      return {contactKeyboard:"remove",text:phone&&await linkByPhone(client,update.chat,phone)?connected:
+        `No match was found for your verified phone number. In Iron Society, go to Connections → Connect Telegram: ${settings}`};
+    }
+    if(!member)return {text:`Share your phone number to link it if it’s already verified, or use Connections → Connect Telegram: ${settings}`,
+      contactKeyboard:"request"};
     await client.query("select id from athletes where id=$1 for update",[member.id]);
     const linked=await client.query<Pick<Linked,"clarification">>("select clarification from telegram_links where athlete=$1 and chat_id=$2",[member.id,update.chat]);
     if(!linked.rowCount)return {text:`Connect Telegram from Iron Society first: ${settings}`};

@@ -1,5 +1,17 @@
 import { expect,test } from "vitest";
-import { parseTelegramUpdate,readTelegramBody,telegramSecretMatches } from "../lib/server/telegram";
+import { parseTelegramUpdate,readTelegramBody,telegramPhone,telegramSecretMatches } from "../lib/server/telegram";
+
+test("requires a matching sender ID for a shared contact and normalizes international phone numbers",()=>{
+  const share=(user_id?:number)=>parseTelegramUpdate({update_id:1,message:{chat:{id:42,type:"private"},from:{id:42},
+    contact:{phone_number:"1 (202) 555-0183",user_id}}});
+  expect(share(42)?.ownContact).toBe(true);
+  expect(share(41)?.ownContact).toBe(false);
+  expect(share()?.ownContact).toBe(false);
+  expect(telegramPhone(share(42)!.contact!.phone_number)).toBe("+12025550183");
+  expect(telegramPhone("+44 20 7946 0958")).toBe("+442079460958");
+  expect(telegramPhone("020 7946 0958")).toBeUndefined();
+  expect(telegramPhone("+12025550183 ext 9")).toBeUndefined();
+});
 
 test("only accepts messages and callbacks from the owner of a private chat",()=>{
   const chat={id:42,type:"private"},from={id:42};

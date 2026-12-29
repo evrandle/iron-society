@@ -51,7 +51,7 @@ Open **Connections** (in **More** on mobile). The web app works without provider
 
 Set `IRON_TELEGRAM_BOT_TOKEN` for @IronSocietyBot and a separate random `IRON_TELEGRAM_WEBHOOK_SECRET` (32–256 letters, digits, underscores or hyphens). Use the public HTTPS app origin in `IRON_PUBLIC_URL`; register `/api/telegram/webhook` with Telegram's `setWebhook`, passing the webhook secret as `secret_token` and allowing `message` and `callback_query` updates.
 
-Members link or unlink their private chat in **Connections → Telegram**. Send workout results such as `bench 185x5x3`, answer clarifications, or use `/cancel` to discard unresolved notes. Like SMS, results can add to an unfinished or scheduled workout; send `/finish` to complete it. Photos with an optional caption go to your current or most recent manually logged workout in your most recently joined club. Linked members receive a recap and PNG when they finish in the app or bot.
+Members with a previously verified phone number can link by tapping **Share my phone number** in their private bot chat. Otherwise, use **Connections → Connect Telegram** in the app. Members can unlink in **Connections → Telegram**. Send workout results such as `bench 185x5x3`, answer clarifications, or use `/cancel` to discard unresolved notes. Like SMS, results can add to an unfinished or scheduled workout; send `/finish` to complete it. Photos with an optional caption go to your current or most recent manually logged workout in your most recently joined club. Linked members receive a recap and PNG when they finish in the app or bot.
 
 ## Five-minute walkthrough
 

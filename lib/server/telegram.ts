@@ -4,6 +4,7 @@ import { z } from "zod";
 const privateChat=z.object({id:z.number().int().positive().safe(),type:z.literal("private")});
 const sender=z.object({id:z.number().int().positive().safe(),is_bot:z.boolean().optional()});
 const message=z.object({chat:privateChat,from:sender,text:z.string().optional(),caption:z.string().optional(),
+  contact:z.object({phone_number:z.string().max(64),user_id:z.number().int().positive().safe().optional()}).optional(),
   photo:z.array(z.object({file_id:z.string().regex(/^[\w-]{1,256}$/),file_size:z.number().int().positive().optional(),
     width:z.number().int().positive(),height:z.number().int().positive()})).max(10).optional()});
 const update=z.object({update_id:z.number().int().nonnegative().safe(),message:message.optional(),
@@ -16,7 +17,14 @@ export function parseTelegramUpdate(body:unknown){
   const {update_id,message:m,callback_query:q}=result.data;
   const chat=q?.message.chat??m?.chat,from=q?.from??m?.from;
   if(!chat||!from||from.is_bot||chat.id!==from.id)return;
-  return {id:update_id,chat:chat.id,text:m?.text,caption:m?.caption,photo:m?.photo,callback:q};
+  return {id:update_id,chat:chat.id,text:m?.text,caption:m?.caption,photo:m?.photo,
+    contact:m?.contact,ownContact:m?.contact?.user_id===from.id,callback:q};
+}
+
+export function telegramPhone(value:string){
+  const compact=value.trim().replace(/[\s().-]/g,"");
+  const normalized=compact.startsWith("+")?compact:"+"+compact;
+  return /^\+[1-9]\d{7,14}$/.test(normalized)?normalized:undefined;
 }
 
 export function telegramConfig(env=process.env){
@@ -52,7 +60,7 @@ export async function readTelegramBody(request:Pick<Body,"body">,limit:number){
 }
 
 export type TelegramButton={text:string;callback_data:string};
-export type TelegramReply={text:string;buttons?:TelegramButton[][]};
+export type TelegramReply={text:string;buttons?:TelegramButton[][];contactKeyboard?:"request"|"remove"};
 export async function telegramRequest(config:TelegramConfig,method:string,body:object|FormData){
   const multipart=body instanceof FormData;
   const response=await fetch(new URL("/bot"+config.token+"/"+method,config.api),{
