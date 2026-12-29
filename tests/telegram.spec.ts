@@ -108,6 +108,12 @@ test("links Telegram, clarifies and logs notes, attaches photos and sends recap 
     expect((await post("finish?club="+club,finish)).status()).toBe(200);
     await expect.poll(()=>deliveries.filter(d=>d.method==="sendDocument").length).toBe(2);
     expect((await post("finish?club="+club,finish)).status()).toBe(200);
+    const [earlier,later]=[id,started.id].sort();
+    await db.query(`update workouts set performed_at='2025-01-01T12:00:00Z',local_date='2025-01-01',
+      finished_at=case when id=$2 then '2025-01-02T20:00:00Z'::timestamptz else '2025-01-02T19:00:00Z'::timestamptz end
+      where id in ($1,$2)`,[earlier,later]);
+    expect((await send(message({photo:[{file_id:"test",width:1700,height:900}]}))).status()).toBe(200);
+    expect(messages().at(-1).text).toContain("/train/session/"+later);
     await page.getByRole("button",{name:"Unlink Telegram"}).click();
     await expect(page.getByRole("button",{name:"Connect Telegram"})).toBeVisible();
     await send(message({text:"bench 185x5"}));
