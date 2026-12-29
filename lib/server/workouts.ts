@@ -157,6 +157,11 @@ export async function saveFinished(c:ClubContext,input:z.infer<typeof finishInpu
     return finishInTransaction(client,c,input,edit,received);
   });
 }
+export async function finishTextWorkout(client:PoolClient,c:ClubContext,target:TextWorkoutTarget,visibility:"club"|"private",received:Date){
+  if(target.kind!=="workout")throw new Problem(404,"There’s no unfinished workout to finish.");
+  return finishInTransaction(client,c,{id:target.id,version:target.version,draft:target.draft,visibility,
+    operation:crypto.randomUUID(),startedAt:received.toISOString()},false,received) as Promise<{id:string;version:number}>;
+}
 async function finishInTransaction(client:PoolClient,c:ClubContext,input:z.infer<typeof finishInput>|z.infer<typeof editInput>,edit:boolean,received:Date,instant=false) {
     const kind=edit?"edit":"finish";
     const old=await receipt(client,c,input.operation,kind);
@@ -188,12 +193,12 @@ async function finishInTransaction(client:PoolClient,c:ClubContext,input:z.infer
     return result;
 }
 
-type SmsTarget =
+export type TextWorkoutTarget =
   | {kind:"workout";id:string;version:number;draft:Draft}
   | {kind:"planned";id:string;version:number;title:string;draft:Draft}
   | {kind:"new";draft:Draft};
 
-export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],received:Date,client:Pick<PoolClient,"query">=db):Promise<SmsTarget>{
+export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],received:Date,client:Pick<PoolClient,"query">=db):Promise<TextWorkoutTarget>{
   const {rows:[workout]}=await client.query<{id:string;version:number;draft:Draft}>(
     `select id,version,draft from workouts where club=$1 and athlete=$2 and status='active'
       order by started_at desc nulls last, performed_at desc, id limit 1`,[c.id,c.athlete]);
@@ -207,7 +212,7 @@ export async function smsWorkoutTarget(c:ClubContext,units:Draft["units"],receiv
     :{kind:"new",draft:prepare([],units)};
 }
 
-export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,target:SmsTarget,units:Draft["units"],entries:Exercise[],visibility:"club"|"private",received:Date){
+export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,target:TextWorkoutTarget,units:Draft["units"],entries:Exercise[],visibility:"club"|"private",received:Date){
   return transaction(async client=>{
     await serialize(client,c);
     const {rowCount}=await client.query(`select 1 from sms_phones p join memberships m on m.athlete=p.athlete
@@ -215,6 +220,11 @@ export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,targe
     if(!rowCount)throw new Problem(409,"Your phone or club changed. Check Settings before texting again.");
     const recorded=await client.query("insert into sms_receipts(sid,athlete) values($1,$2) on conflict do nothing",[sid,c.athlete]);
     if(!recorded.rowCount)return null;
+    return saveTextWorkout(client,c,target,units,entries,visibility,received);
+  });
+}
+
+export async function saveTextWorkout(client:PoolClient,c:ClubContext,target:TextWorkoutTarget,units:Draft["units"],entries:Exercise[],visibility:"club"|"private",received:Date){
     const current=await smsWorkoutTarget(c,units,received,client);
     if(current.kind!==target.kind||(current.kind!=="new"&&target.kind!=="new"&&(current.id!==target.id||current.version!==target.version)))
       throw new Problem(409,"Your workout changed. Review it in Train before texting again.");
@@ -246,7 +256,6 @@ export async function saveSmsWorkout(c:ClubContext,phone:string,sid:string,targe
       return {id:row.id,added,completed:true,version:completed.version as number};
     }
     return {id:row.id,added,completed:false};
-  });
 }
 export async function discardWorkout(c:ClubContext,id:string) {
   return transaction(async(client)=>{

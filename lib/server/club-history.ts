@@ -1,6 +1,7 @@
 import { createHmac,timingSafeEqual } from "node:crypto";
 import { DateTime } from "luxon";
 import sharp from "sharp";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { MM_PER_MILE } from "../domain";
 import { workoutPhotoLimit } from "../photo-image";
@@ -83,7 +84,7 @@ export async function photoPixels(c:ClubContext,session:string,id:string,expires
   if(!p)throw hidden();
   return p.pixels?new Uint8Array(p.pixels):null;
 }
-export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>){
+export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>,client?:PoolClient){
   if(!input.workout&&input.takenOn!>local(c).toISODate()!)throw new Problem(400,"Choose a date no later than today.");
   const data=Buffer.from(input.data,"base64");
   if(data.length>photoSize)throw new Problem(413,"Photos must be 4 MB or smaller.");
@@ -94,7 +95,7 @@ export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>
     if(!format||!["jpeg","png","webp"].includes(format)||(pages??1)>1)throw new Error();
     pixels=await image.rotate().resize({width:1600,height:1600,fit:"inside",withoutEnlargement:true}).jpeg({quality:82}).toBuffer();
   }catch{throw new Problem(400,"Use a valid, non-animated JPEG, PNG or WebP image.");}
-  return transaction(async client=>{
+  const save=async (client:PoolClient)=>{
     let takenOn=input.takenOn;
     if(input.workout){
       const membership=await client.query("select 1 from memberships where club=$1 and athlete=$2 and status='active' for share",[c.id,c.athlete]);
@@ -110,7 +111,8 @@ export async function uploadPhoto(c:ClubContext,input:z.infer<typeof photoInput>
     const {rows:[row]}=await client.query<{id:string}>(`insert into progress_photos(club,athlete,caption,taken_on,pixels,workout)
       values($1,$2,$3,$4,$5,$6) returning id`,[c.id,c.athlete,input.caption,takenOn,pixels,input.workout??null]);
     return row;
-  });
+  };
+  return client?save(client):transaction(save);
 }
 export async function changePhoto(c:ClubContext,input:z.infer<typeof photoAction>){
   const result=input.visibility===null?
