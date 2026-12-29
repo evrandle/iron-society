@@ -153,15 +153,24 @@ test("links Telegram, plans and logs workouts, attaches photos and sends recap c
     expect(list).toEqual([[{text:expect.stringContaining("Start"),callback_data:"start-workout:"+occurrence}]]);
     expect((await say("/today")).reply_markup.inline_keyboard).toEqual(list);
     const previewPlan=await (await post("start?club="+club,{operation:randomUUID(),occurrence,title:"Bench press",units:"imperial",deferStart:true})).json();
+    expect((await say("bench 185x5")).text).toContain("Added to unfinished workout: 1");
+    const fetchPlan=async()=>(await page.request.get(base+`/api/workout?club=${club}&id=${previewPlan.id}`)).json();
+    const loggedBeforeStart=await fetchPlan();
+    expect(loggedBeforeStart.started_at).toBeNull();
+    await db.query(`update workouts set performed_at=performed_at-interval '1 day',local_date=local_date-1,log_date=log_date-1
+      where id=$1`,[previewPlan.id]);
+    const {performed_at,local_date}=await fetchPlan();
+    expect(local_date).not.toBe(loggedBeforeStart.local_date);
     expect((await callback(list[0][0].callback_data)).status()).toBe(200);
     expect(messages().at(-1).text).toContain("Workout started");
     expect(messages().at(-1).text).toContain("/train/session/"+previewPlan.id);
     expect((await say("bench 195x5")).text).toContain("Added to unfinished workout: 1");
-    const plannedWorkout=await (await page.request.get(base+`/api/workout?club=${club}&id=${previewPlan.id}`)).json();
-    expect(plannedWorkout).toMatchObject({occurrence,started_at:expect.any(String),draft:{rows:expect.arrayContaining([
+    const plannedWorkout=await fetchPlan();
+    expect(plannedWorkout).toMatchObject({occurrence,performed_at,local_date,started_at:expect.any(String),draft:{rows:expect.arrayContaining([
       expect.objectContaining({exercise:"Bench press",done:true,load:195})
     ])}});
     expect((await say("/finish")).text).toContain("Finished workout");
+    expect(await fetchPlan()).toMatchObject({status:"completed",performed_at,local_date});
     await expect.poll(()=>deliveries.filter(d=>d.method==="sendDocument").length).toBe(3);
 
     const partner=(await db.query("select id,name from athletes where email='bea@iron.example'")).rows[0];

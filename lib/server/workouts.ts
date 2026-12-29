@@ -111,7 +111,9 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
       const {rows:[preview]}=await client.query("select id,club,version from workouts where occurrence=$1 and status='active' and started_at is null",[input.occurrence]);
       if(preview){
         if(input.deferStart===false){
-          await client.query(`update workouts set started_at=$2,performed_at=$2,local_date=$3,version=version+1 where id=$1`,
+          await client.query(`update workouts set started_at=$2,
+            performed_at=case when log_date is null then $2 else performed_at end,
+            local_date=case when log_date is null then $3 else local_date end,version=version+1 where id=$1`,
             [preview.id,now(),todayFor(c)]);
           preview.version++;
         }
