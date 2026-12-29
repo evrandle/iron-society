@@ -52,14 +52,15 @@ export async function deleteTemplate(c:ClubContext,id:string,version:number){
     [c.id,c.athlete,id,version,c.role==="owner"]);
   if(!rowCount)throw new Problem(409,"The template is no longer editable. Refresh and try again.");
 }
-export async function placeWorkout(c:ClubContext,input:z.infer<typeof placementInput>,mode:string){
+export async function placeWorkout(c:ClubContext,input:z.infer<typeof placementInput>,mode:string,client?:PoolClient){
   if(input.due<todayFor(c))throw new Problem(400,"Select today or a future date.");
-  return transaction(async client=>{
+  const place=async(client:PoolClient)=>{
     if(input.partners.length)await client.query("select id from clubs where id=$1 for update",[c.id]);
     const source=await designSource(client,c,input.source,mode);
     const rows=await scaleExercises(client,c,source.exercises,source.units,mode,{});
     return insertPlacement(client,c,input.due,source,rows,mode,input.partners);
-  });
+  };
+  return client?place(client):transaction(place);
 }
 export const workoutDesignInput=placementInput.shape.source;
 export async function designSource(client:PoolClient,c:ClubContext,input:z.infer<typeof workoutDesignInput>,mode:string){

@@ -116,8 +116,8 @@ export function Home({data,club,profile,action,start}:Shared&{club:Club}){
     {data.members.length<=1&&<section className="card card-pad"><h2>Set up your club</h2><ul><li><Link href="/club">Create an invitation for a training partner</Link></li><li><Link href="/progress">Set your first goal</Link></li><li><Link href="/train">Plan your first training day</Link></li></ul></section>}
   </>;
 }
-export function Calendar({data,profile,startWeek,setWeek,action,start}:Shared&{startWeek:string;setWeek:(week:string)=>void}){
-  const [editingId,setEditing]=useState<string|null>(null),[error,setError]=useState(""),[creating,setCreating]=useState(false);
+export function Calendar({data,profile,startWeek,initialOccurrence,setWeek,action,start}:Shared&{startWeek:string;initialOccurrence?:string;setWeek:(week:string)=>void}){
+  const [editingId,setEditing]=useState<string|null>(initialOccurrence??null),[error,setError]=useState(""),[creating,setCreating]=useState(false);
   const editing=data.occurrences.find(item=>item.id===editingId&&item.mine);
   const week=DateTime.fromISO(startWeek||data.today).startOf("week");
   const days=Array.from({length:7},(_,i)=>week.plus({days:i}));

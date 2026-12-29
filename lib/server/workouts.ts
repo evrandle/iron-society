@@ -69,6 +69,14 @@ async function scheduledOccurrence(client:PoolClient,c:ClubContext,id:string){
   const {rows:[plan]}=await client.query(`select o.* from occurrences o where o.id=$1 and o.club=$2 and o.athlete=$3 and ${availableOccurrence}`,[id,c.id,c.athlete]);
   return plan;
 }
+export async function scheduledWorkouts(client:PoolClient,c:ClubContext,from:string,to:string,limit:number){
+  const {rows}=await client.query<{id:string;title:string;due:string}>(`select o.id,o.title,o.due::text from occurrences o
+    where o.club=$1 and o.athlete=$2 and o.due between $3 and $4 and ${availableOccurrence}
+    and not exists(select 1 from workouts w where w.occurrence=o.id and
+      (w.status='completed' or (w.status='active' and w.started_at is not null)))
+    order by o.due,o.title,o.id limit $5`,[c.id,c.athlete,from,to,limit]);
+  return rows;
+}
 async function startTime(client:PoolClient,c:ClubContext,row:{id:string;started_at:Date|null;occurrence:string|null},requested?:string){
   if(row.started_at||!requested)return row.started_at;
   await requireNoRunningWorkout(client,c);
@@ -81,8 +89,8 @@ async function requireNoRunningWorkout(client:PoolClient,c:ClubContext){
   const {rows:[running]}=await client.query("select id from workouts where athlete=$1 and status='active' and started_at is not null",[c.athlete]);
   if(running)throw new Problem(409,"Finish or resume your active workout first.",{activeWorkout:running.id});
 }
-export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput>) {
-  return transaction(async(client)=>{
+export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput>,client?:PoolClient) {
+  const start=async(client:PoolClient)=>{
     if(input.partners.length)await client.query("select id from clubs where id=$1 for update",[c.id]);
     await serialize(client,c);
     const old=await receipt(client,c,input.operation,"start");
@@ -102,6 +110,11 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
       if(!plan)throw new Problem(404,"Planned workout not found.");
       const {rows:[preview]}=await client.query("select id,club,version from workouts where occurrence=$1 and status='active' and started_at is null",[input.occurrence]);
       if(preview){
+        if(input.deferStart===false){
+          await client.query(`update workouts set started_at=$2,performed_at=$2,local_date=$3,version=version+1 where id=$1`,
+            [preview.id,now(),todayFor(c)]);
+          preview.version++;
+        }
         await remember(client,c,input.operation,"start",preview);
         return preview;
       }
@@ -122,7 +135,8 @@ export async function startWorkout(c:ClubContext,input:z.infer<typeof startInput
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id,club,version`,[c.id,c.athlete,occurrence??null,name,stamp.toJSDate(),stamp.toISODate(),c.timezone,JSON.stringify(prepare(rows,mode)),input.deferStart?null:current.toJSDate(),input.deferStart&&!occurrence&&input.date!==current.toISODate()?input.date??null:null]);
     await remember(client,c,input.operation,"start",row);
     return row;
-  });
+  };
+  return client?start(client):transaction(start);
 }
 export async function saveDraft(c:ClubContext,input:z.infer<typeof draftInput>) {
   return transaction(async(client)=>{

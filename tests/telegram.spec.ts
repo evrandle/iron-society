@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { Pool } from "pg";
 import sharp from "sharp";
 
-test("links Telegram, clarifies and logs notes, attaches photos and sends recap cards",async({page})=>{
+test("links Telegram, plans and logs workouts, attaches photos and sends recap cards",async({page})=>{
   const secret="synthetic_telegram_webhook_secret_44";
   const chat=12_000_000+Math.floor(Math.random()*1_000_000_000);
   let updateId=2_000_000+Math.floor(Math.random()*1_000_000_000);
@@ -131,6 +131,51 @@ test("links Telegram, clarifies and logs notes, attaches photos and sends recap 
     expect(await (await page.request.get(base+"/api/telegram-status")).json()).toMatchObject({linked:false});
     expect((await share("1 (202) 555-0184",chat)).status()).toBe(200);
     expect(messages().at(-1)).toMatchObject({text:expect.stringContaining("Telegram is connected"),reply_markup:{remove_keyboard:true}});
+
+    const callback=(data:string)=>send({callback_query:{id:randomUUID(),data,from:{id:chat},message:{chat:{id:chat,type:"private"}}}});
+    const say=async(text:string)=>{
+      expect((await send(message({text}))).status()).toBe(200);
+      return messages().at(-1);
+    };
+    expect((await say("/today")).text).toContain("none");
+    const clarification=await say("plan today: bench 3x5; unclear");
+    expect(clarification.text).toContain("Nothing planned yet");
+    expect(clarification.reply_markup.inline_keyboard[0][0].text).toBe("Plan understood exercises");
+    expect((await say("/today")).text).toContain("none");
+    expect((await say("unclear means squat 2x5")).text).toContain("Planned Bench press");
+    const planLink=new URL(messages().at(-1).text.match(/https?:\/\/\S+$/)[0]);
+    const occurrence=planLink.pathname.split("/").at(-1);
+    await page.goto(base+planLink.pathname);
+    await expect(page.getByRole("button",{name:"Start workout",exact:true})).toBeVisible();
+    await expect(page.getByText("Back squat",{exact:false}).first()).toBeVisible();
+
+    const list=(await say("/week")).reply_markup.inline_keyboard;
+    expect(list).toEqual([[{text:expect.stringContaining("Start"),callback_data:"start-workout:"+occurrence}]]);
+    expect((await say("/today")).reply_markup.inline_keyboard).toEqual(list);
+    const previewPlan=await (await post("start?club="+club,{operation:randomUUID(),occurrence,title:"Bench press",units:"imperial",deferStart:true})).json();
+    expect((await callback(list[0][0].callback_data)).status()).toBe(200);
+    expect(messages().at(-1).text).toContain("Workout started");
+    expect(messages().at(-1).text).toContain("/train/session/"+previewPlan.id);
+    expect((await say("bench 195x5")).text).toContain("Added to unfinished workout: 1");
+    const plannedWorkout=await (await page.request.get(base+`/api/workout?club=${club}&id=${previewPlan.id}`)).json();
+    expect(plannedWorkout).toMatchObject({occurrence,started_at:expect.any(String),draft:{rows:expect.arrayContaining([
+      expect.objectContaining({exercise:"Bench press",done:true,load:195})
+    ])}});
+    expect((await say("/finish")).text).toContain("Finished workout");
+    await expect.poll(()=>deliveries.filter(d=>d.method==="sendDocument").length).toBe(3);
+
+    const partner=(await db.query("select id,name from athletes where email='bea@iron.example'")).rows[0];
+    await db.query("insert into memberships(club,athlete) values($1,$2)",[club,partner.id]);
+    expect((await post("template?club="+club,{name:"Bench with Pause",visibility:"club",
+      exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5}]})).status()).toBe(200);
+    expect((await say("/plan tomorrow: Bench with Pause with "+partner.name)).text).toContain("with your lifting partners");
+    const shared=(await db.query(`select o.athlete,g.host from occurrences o join group_workouts g on g.id=o.group_workout
+      where o.club=$1 and o.title='Bench with Pause' and g.partner_session`,[club])).rows;
+    expect(shared).toHaveLength(2);
+    expect(shared).toContainEqual({athlete:partner.id,host:shared.find(row=>row.athlete!==partner.id)?.athlete});
+    const partial=await say("plan tomorrow: squat 3x5; unclear");
+    expect((await callback(partial.reply_markup.inline_keyboard[0][0].callback_data)).status()).toBe(200);
+    expect(messages().at(-1).text).toContain("Planned Back squat");
     await openConnections();
     await page.getByRole("button",{name:"Unlink Telegram"}).click();
     await expect(page.getByRole("button",{name:"Connect Telegram"})).toBeVisible();

@@ -53,6 +53,8 @@ Set `IRON_TELEGRAM_BOT_TOKEN` for @IronSocietyBot and a separate random `IRON_TE
 
 Members with a previously verified phone number can link by tapping **Share my phone number** in their private bot chat. Otherwise, use **Connections → Connect Telegram** in the app. Members can unlink in **Connections → Telegram**. Send workout results such as `bench 185x5x3`, answer clarifications, or use `/cancel` to discard unresolved notes. Like SMS, results can add to an unfinished or scheduled workout; send `/finish` to complete it. Photos with an optional caption go to your current or most recent manually logged workout in your most recently joined club. Linked members receive a recap and PNG when they finish in the app or bot.
 
+To plan a workout in Telegram, send `plan Thu: bench 3x5; 2 mi run` or `/plan tomorrow: Strength A with Jane Doe` (using a template and club member name). Use `/today` or `/week` to see scheduled workouts in your club's timezone. Tap **Start** to log your next message against that workout.
+
 ## Five-minute walkthrough
 
 1. As Alex, open Home and choose **Start scheduled workout** to log today's strength session. Check off a set; open Calendar and use **Resume workout** to return to your draft.
