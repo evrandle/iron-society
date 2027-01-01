@@ -50,6 +50,13 @@ it("does not pair total cardio distance with only part of its duration",()=>{
   const rows=[run,{...run,id:crypto.randomUUID(),distance:2,seconds:0}];
   expect(completedExercises(draft.parse({units:"imperial",rows}))).toEqual([{name:"Run",details:["3 mi · 27:00","2 mi"]}]);
 });
+it("includes completed distance-only cardio in movement facts without adding time",()=>{
+  const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
+  const rows=[run,{...run,id:crypto.randomUUID(),distance:2,seconds:0}];
+  expect(recapFacts(draft.parse({units:"imperial",rows})).movements).toEqual([
+    {movement:"Run",kind:"cardio",sets:2,distance:5,movingSeconds:1620}
+  ]);
+});
 it("keeps the reps attached to the heaviest set and separates cardio movements",()=>{
   const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
   const rows=[bench,{...bench,id:crypto.randomUUID(),reps:10,load:80},run,
