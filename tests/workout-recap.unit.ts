@@ -68,11 +68,13 @@ it("rotates recap styles and sends only fixed recent phrasing cues, not previous
   try{
     const context={...facts,recentRecaps:[null,
       {analysis:"You logged a sensitive workout detail.",quips:["Private quip"]},
+      {analysis:"Nice work!",quips:[]},
+      {analysis:"Strong sessional performance.",quips:[]},
       {analysis:"Unmatched private opener.",quips:[]}]};
     await generateWorkoutRecap(context,fetcher);
     await generateWorkoutRecap(context,fetcher);
     const [first,second]=fetcher.mock.calls.map(([,request])=>JSON.parse(request.body));
-    expect(JSON.parse(first.input)).toMatchObject({style:expect.any(String),avoidOpeners:["you logged"]});
+    expect(JSON.parse(first.input)).toMatchObject({style:expect.any(String),avoidOpeners:["you logged","nice work"]});
     expect(JSON.parse(second.input).style).not.toBe(JSON.parse(first.input).style);
     expect(first.input).not.toMatch(/recentRecaps|sensitive workout detail|Private quip|Unmatched private opener/);
     expect(first.instructions).toContain("clubhouse ledger");

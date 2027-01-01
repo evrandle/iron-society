@@ -102,7 +102,10 @@ export async function generateWorkoutRecap(facts:Facts,fetcher=fetch):Promise<Wo
   }
   try{
     const {recentRecaps=[],...loggedFacts}=facts;
-    const avoidOpeners=stockOpeners.filter(opener=>recentRecaps.some(recap=>recap?.analysis.trim().toLowerCase().startsWith(opener+" ")));
+    const avoidOpeners=stockOpeners.filter(opener=>{
+      const prefix=new RegExp(`^${opener}(?=$|[\\s\\p{P}])`,"iu");
+      return recentRecaps.some(recap=>recap&&prefix.test(recap.analysis.trim()));
+    });
     const style=recapStyles[Math.floor(Math.random()*recapStyles.length)];
     return output.parse(await workoutAI({
       name:"workout_recap",schema:outputSchema,maxTokens:1200,input:{...loggedFacts,style,avoidOpeners},
