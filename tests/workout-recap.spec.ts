@@ -49,7 +49,7 @@ test("finish, share and regenerate a recap at 360px without leaking private work
     await page.getByRole("button",{name:"Confirm Finish",exact:true}).press("Enter");
     await expect(page.getByRole("heading",{name:"Session summary"})).toBeVisible();
     await expect(page.getByRole("list",{name:"Completed exercises"})).toContainText("1×5 @ 110 lb");
-    const quip="The bench press made it onto the clubhouse ledger. No paperwork required.";
+    const quip="The Bench press made it onto the clubhouse ledger. No paperwork required.";
     await expect(page.getByText(quip,{exact:true})).toBeVisible();
     await expect(page.getByText("The previous session logged 500 lb.",{exact:false})).toBeVisible();
     await expect(page.getByText("New best",{exact:false})).toHaveCount(0);
@@ -154,10 +154,10 @@ test("long workout cards fit every completed exercise without exposing raw draft
     await read(post("finish",{id,version,visibility:"club",operation:randomUUID(),draft:{...draft,rows,note:"Secret note"}}));
     const result=await read<RecapView>(get("workout-recap",id));
     expect(result.exercises).toHaveLength(160);
-    expect(result.exercises.at(-1)).toEqual({name:"Custom lift 159",details:["1×5 @ 185 lb"]});
+    expect(result.exercises.at(-1)).toEqual({name:"Private custom nickname 158",details:["1×5 @ 185 lb"]});
     const feed=await read<{items:unknown[]}>(request.get(`/api/feed?club=${club}`));
     expect(feed.items).toEqual([expect.objectContaining({id,exercises:result.exercises})]);
-    for(const payload of [result,feed])expect(JSON.stringify(payload)).not.toMatch(/Private custom nickname|Secret cue|Secret note|exercise_source/);
+    for(const payload of [result,feed])expect(JSON.stringify(payload)).not.toMatch(/Secret cue|Secret note|exercise_source/);
     const png=await get("workout-recap-card",id);
     expect(png.ok()).toBe(true);
     const image=sharp(await png.body());

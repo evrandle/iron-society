@@ -11,9 +11,9 @@ const workout=recapFacts(draft.parse({units:"imperial",rows:[
 const facts={workout,units:{load:"lb",distance:"mi"},recent:[{volume:700,distance:0}],records:[],partners:0};
 afterEach(()=>vi.unstubAllEnvs());
 
-it("uses only completed work for analysis, without notes or arbitrary labels",()=>{
+it("uses completed work and saved exercise names for analysis without including notes",()=>{
   expect(workout).toMatchObject({completed:3,volume:900,movements:[
-    {movement:"bench-press",sets:1,reps:5,peakLoad:100},{movement:"other strength",sets:1,peakLoad:80}
+    {movement:"Bench press",sets:1,reps:5,peakLoad:100},{movement:"Custom label: private name",sets:1,peakLoad:80}
   ]});
   expect(JSON.stringify(workout)).not.toContain("Private note");
 });
@@ -23,14 +23,14 @@ it("produces contextual fake copy and keeps stats available without a configured
   vi.stubEnv("IRON_LLM_MODE","fake");
   const fetcher=vi.fn();
   expect(await generateWorkoutRecap(facts,fetcher)).toMatchObject({
-    analysis:expect.stringContaining("700 lb"),quips:[expect.stringContaining("bench press")]
+    analysis:expect.stringContaining("700 lb"),quips:[expect.stringContaining("Bench press")]
   });
   expect((await generateWorkoutRecap({...facts,workout:{...workout,volume:4625}},fetcher))?.analysis).toContain("4,625 lb");
   vi.stubEnv("IRON_DEPLOYMENT","production");
   expect(await generateWorkoutRecap(facts,fetcher)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
 });
-it("lists all completed lifts in order, including warmups, without exposing private free text",()=>{
+it("lists saved exercise names in order, including warmups, without exposing instructions",()=>{
   const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
   const rows=[...Array.from({length:5},()=>({...bench,id:crypto.randomUUID(),load:185})),run,
     {...bench,id:crypto.randomUUID(),exercise:"Barbell row",type:"warmup",load:50},
@@ -41,8 +41,8 @@ it("lists all completed lifts in order, including warmups, without exposing priv
     {...bench,id:crypto.randomUUID(),load:200,done:false}];
   expect(completedExercises(draft.parse({units:"imperial",rows}))).toEqual([
     {name:"Bench press",details:["5×5 @ 185 lb"]},{name:"Run",details:["3 mi · 27:00"]},
-    {name:"Barbell row",details:["1×5 @ 50 lb (warm-up)"]},{name:"Custom lift 1",details:["1×5 @ 70 lb"]},
-    {name:"Custom lift 2",details:["1×5 @ 80 lb"]},{name:"Deadlift",details:["100 lb × 5","110 lb × 3"]}
+    {name:"Barbell row",details:["1×5 @ 50 lb (warm-up)"]},{name:"Private custom label",details:["1×5 @ 70 lb"]},
+    {name:"Another private custom label",details:["1×5 @ 80 lb"]},{name:"Deadlift",details:["100 lb × 5","110 lb × 3"]}
   ]);
 });
 it("does not pair total cardio distance with only part of its duration",()=>{
@@ -64,6 +64,7 @@ it("shares the workout model override and falls back on a provider error or malf
   expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
     model:"test-model",store:false,text:{format:{name:"workout_recap",strict:true}}
   });
+  expect(JSON.parse(JSON.parse(fetcher.mock.calls[0][1].body).input).workout.movements).toEqual(workout.movements);
   expect(await generateWorkoutRecap(facts,fetcher)).toBeNull();
   expect(await generateWorkoutRecap(facts,fetcher)).toBeNull();
 });

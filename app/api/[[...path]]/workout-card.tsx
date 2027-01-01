@@ -52,7 +52,7 @@ export async function renderWorkoutCard({title,date,name,partners,records,exerci
       </div>
     </div>
   );
-  let height=1100+exercises.reduce((extra,{details})=>extra+54+32*Math.floor((details.length-1)/3),0);
+  let height=1100+exercises.reduce((extra,{name,details})=>extra+54+32*Math.max(Math.floor((name.length-1)/18),Math.floor((details.length-1)/3)),0);
   for(;;height*=2){
     const image=new ImageResponse(layout,{width:952,height,fonts:[{name:"Ledger Serif",data:serif,weight:400,style:"normal"}]});
     const content=await sharp(Buffer.from(await image.arrayBuffer())).trim({background:"#00000000",threshold:0}).png().toBuffer({resolveWithObject:true});

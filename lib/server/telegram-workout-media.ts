@@ -46,11 +46,13 @@ export async function completeWorkoutRecap(club:ClubContext,id:string,version:nu
       where w.id=$1 and w.version=$2 and w.athlete=$3 and l.chat_id=$4 and w.status='completed'
       on conflict do nothing`,[id,version,club.athlete,link.chat_id]);
     if(!claimed.rowCount)return;
-    const fallback=`${card.title}: ${card.stats.completed} set(s) or segment(s) completed.`;
-    const caption=[card.recap?.analysis??fallback,...(card.recap?.quips??[]),String(new URL(`/train/session/${id}`,config.origin))].join("\n\n");
+    const exercises=card.exercises.map(({name})=>name).join(", ");
+    const fallback=`Completed ${card.stats.completed} set(s) or segment(s).`;
+    const workoutUrl=String(new URL(`/train/session/${id}`,config.origin));
+    const caption=[exercises,card.recap?.analysis??fallback,...(card.recap?.quips??[])].filter(Boolean).join("\n\n");
     const form=new FormData();
     form.set("chat_id",link.chat_id);
-    form.set("caption",caption.slice(0,1024));
+    form.set("caption",`${caption.slice(0,1024-workoutUrl.length-2).trimEnd()}\n\n${workoutUrl}`);
     form.set("document",await png.blob(),"iron-society-workout.png");
     await telegramRequest(config,"sendDocument",form);
   }catch{
