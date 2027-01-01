@@ -774,6 +774,17 @@ test("live workout logging: blank inputs, paused rest timer, offline reconnect, 
   await page.getByLabel("Load (lb)").fill("205");
   await page.getByLabel("Reps",{exact:true}).fill("5.5");
   await page.getByRole("button",{name:"Start",exact:true}).click();
+  await page.getByRole("button",{name:"Add lift"}).click();
+  const addedLift=page.locator(".set-row").last();
+  for(const label of ["Load (lb)","Reps"]){
+    const input=addedLift.getByLabel(label,{exact:true});
+    await input.fill("1");
+    await input.press("Backspace");
+    await expect(input).toHaveValue("");
+    await input.press("2");
+    await expect(input).toHaveValue("2");
+  }
+  await addedLift.getByRole("button",{name:"Remove set"}).click();
   await page.getByRole("button",{name:"Complete set 1",exact:true}).click();
   await page.getByRole("button",{name:"Finish workout",exact:true}).click();
   await page.getByRole("button",{name:"Confirm Finish"}).click();

@@ -192,8 +192,8 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     <datalist id={`${catalog}-cardio`}><option value="Run"/>{Object.values(standards).filter(item=>item.type==="time").map(item=><option key={item.name} value={item.name}/>)}</datalist>
     {rows.map((row,i)=><fieldset key={i}><legend>{row.kind==="strength"?"Strength exercise":"Cardio prescription"} {i+1}</legend><div className="form-grid">
       <label>Movement<input required maxLength={100} list={`${catalog}-${row.kind}`} value={row.name} onChange={e=>patch(i,{name:e.target.value})}/></label>
-      <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} step={1} change={sets=>patch(i,{sets:sets??1})}/>
-      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={row.reps} step={1} change={repsMax=>patch(i,{repsMax})}/>
+      <ExerciseNum label={row.kind==="strength"?"Sets":"Repeats"} value={row.sets} min={1} step={1} emptyFallback={1} change={sets=>patch(i,{sets:sets??1})}/>
+      {row.kind==="strength"?<><ExerciseNum label="Minimum reps" value={row.reps} min={1} step={1} emptyFallback={1} change={reps=>patch(i,{reps:reps??1})}/><ExerciseNum label="Maximum reps (optional)" value={row.repsMax} min={row.reps} step={1} change={repsMax=>patch(i,{repsMax})}/>
       <ExerciseNum label={`Fixed load (${profile.units==="metric"?"kg":"lb"})`} value={row.load} change={load=>patch(i,{load})}/>
       <ExerciseNum label="% of estimated max (optional)" value={row.fraction===undefined?undefined:row.fraction*100} change={fraction=>patch(i,{fraction:fraction===undefined?undefined:fraction/100})}/>
       <ExerciseNum label="Effort target (RPE)" value={row.effort} change={effort=>patch(i,{effort})}/><label>Superset group<input value={row.superset??""} onChange={e=>patch(i,{superset:e.target.value})}/></label></>:
@@ -201,7 +201,7 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
       <ExerciseNum label="Duration (seconds)" value={row.seconds} change={seconds=>patch(i,{seconds})}/><label>Target pace<input value={row.pace??""} onChange={e=>patch(i,{pace:e.target.value})}/></label>
       <ExerciseNum label="% of mile speed (optional)" value={row.paceFraction===undefined?undefined:row.paceFraction*100} change={paceFraction=>patch(i,{paceFraction:paceFraction===undefined?undefined:paceFraction/100})}/>
       <ExerciseNum label="Heart-rate zone" value={row.zone} min={1} change={zone=>patch(i,{zone})}/></>}
-      <ExerciseNum label="Rest (seconds)" value={row.rest} step={1} change={rest=>patch(i,{rest:rest??0})}/>
+      <ExerciseNum label="Rest (seconds)" value={row.rest} step={1} emptyFallback={0} change={rest=>patch(i,{rest:rest??0})}/>
       <label>Substitutions<input value={row.substitutions??""} onChange={e=>patch(i,{substitutions:e.target.value})}/></label>
       </div><label>Instructions<textarea value={row.instructions??""} onChange={e=>patch(i,{instructions:e.target.value})}/></label>
       <div className="actions"><button type="button" className="button" disabled={i===0} onClick={()=>reorder(i,-1)}>Move up</button><button type="button" className="button" disabled={i===rows.length-1} onClick={()=>reorder(i,1)}>Move down</button><button type="button" className="button" disabled={rows.length===1} onClick={()=>setRows(rows.filter((_,index)=>index!==i))}>Remove</button></div>
@@ -216,6 +216,12 @@ export function WorkoutDesigner({club,template,copy,close,today,profile,action,s
     </form>
   </section>;
 }
-function ExerciseNum({label,value,change,min=0,step="any"}:{label:string;value?:number;change:(v:number|undefined)=>void;min?:number;step?:number|"any"}){
-  return <label>{label}<input type="number" step={step} min={min} value={value??""} onChange={e=>change(e.target.value===""?undefined:Number(e.target.value))}/></label>;
+function ExerciseNum({label,value,change,min=0,step="any",emptyFallback}:{label:string;value?:number;change:(v:number|undefined)=>void;min?:number;step?:number|"any";emptyFallback?:number}){
+  const [cleared,setCleared]=useState(false);
+  return <label>{label}<input type="number" step={step} min={min} value={cleared?"":value??""} required={emptyFallback!==undefined}
+    onChange={e=>{
+      const empty=e.target.value==="";
+      setCleared(empty&&emptyFallback!==undefined);
+      if(!empty||emptyFallback===undefined)change(empty?undefined:Number(e.target.value));
+    }} onBlur={()=>{if(cleared){setCleared(false);change(emptyFallback);}}}/></label>;
 }
