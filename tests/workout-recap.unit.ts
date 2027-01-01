@@ -50,6 +50,34 @@ it("does not pair total cardio distance with only part of its duration",()=>{
   const rows=[run,{...run,id:crypto.randomUUID(),distance:2,seconds:0}];
   expect(completedExercises(draft.parse({units:"imperial",rows}))).toEqual([{name:"Run",details:["3 mi · 27:00","2 mi"]}]);
 });
+it("keeps the reps attached to the heaviest set and separates cardio movements",()=>{
+  const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
+  const rows=[bench,{...bench,id:crypto.randomUUID(),reps:10,load:80},run,
+    {...run,id:crypto.randomUUID(),exercise:"Bike",distance:9,seconds:1800}];
+  expect(recapFacts(draft.parse({units:"imperial",rows})).movements).toEqual([
+    {movement:"Bench press",kind:"strength",sets:2,reps:15,peakLoad:100,peakReps:5},
+    {movement:"Run",kind:"cardio",sets:1,distance:3,movingSeconds:1620},
+    {movement:"Bike",kind:"cardio",sets:1,distance:9,movingSeconds:1800}
+  ]);
+});
+it("rotates recap styles and sends only fixed recent phrasing cues, not previous recap text",async()=>{
+  vi.stubEnv("IRON_LLM_MODE","openai");
+  vi.stubEnv("OPENAI_API_KEY","unit-key");
+  const fetcher=vi.fn().mockResolvedValue(new Response(null,{status:503}));
+  const random=vi.spyOn(Math,"random").mockReturnValueOnce(0).mockReturnValueOnce(0.99);
+  try{
+    const context={...facts,recentRecaps:[null,
+      {analysis:"You logged a sensitive workout detail.",quips:["Private quip"]},
+      {analysis:"Unmatched private opener.",quips:[]}]};
+    await generateWorkoutRecap(context,fetcher);
+    await generateWorkoutRecap(context,fetcher);
+    const [first,second]=fetcher.mock.calls.map(([,request])=>JSON.parse(request.body));
+    expect(JSON.parse(first.input)).toMatchObject({style:expect.any(String),avoidOpeners:["you logged"]});
+    expect(JSON.parse(second.input).style).not.toBe(JSON.parse(first.input).style);
+    expect(first.input).not.toMatch(/recentRecaps|sensitive workout detail|Private quip|Unmatched private opener/);
+    expect(first.instructions).toContain("clubhouse ledger");
+  }finally{random.mockRestore();}
+});
 it("shares the workout model override and falls back on a provider error or malformed recap",async()=>{
   vi.stubEnv("IRON_LLM_MODE","openai");
   vi.stubEnv("IRON_LLM_MODEL","test-model");
