@@ -65,20 +65,21 @@ test("links Telegram, plans and logs workouts, attaches photos and sends recap c
     await openConnections();
     await expect(page.getByRole("button",{name:"Unlink Telegram"})).toBeVisible();
 
-    await send(message({text:"bench 185x5; 2 mi run"}));
+    await send(message({text:"bench 185x5; 2 mi run; Zottman Curl 25x8"}));
     const prompt=messages().at(-1);
     expect(prompt.text).toContain("Nothing logged yet");
     expect(prompt.reply_markup.inline_keyboard.flat().map((b:{text:string})=>b.text)).toContain("Log understood results");
     const final=++updateId;
     expect((await send(message({text:"run took 18 min"}),final)).status()).toBe(200);
     const logged=messages().at(-1).text as string;
-    expect(logged).toContain("Logged 2 set(s)");
+    expect(logged).toContain("Logged 3 set(s)");
     const id=logged.match(/\/train\/session\/([\w-]+)/)![1];
     expect((await send(message({text:"run took 18 min"}),final)).status()).toBe(200);
     expect(messages().at(-1).text).toBe(logged);
     await expect.poll(()=>deliveries.filter(d=>d.method==="sendDocument").length).toBe(1);
     expect(deliveries.find(d=>d.method==="sendDocument")!.body.includes(Buffer.from([137,80,78,71,13,10,26,10]))).toBe(true);
     expect(deliveries.find(d=>d.method==="sendDocument")!.body.toString()).toContain("name=\"caption\"");
+    expect(deliveries.find(d=>d.method==="sendDocument")!.body.toString()).toContain("Zottman Curl");
     const previewResponse=await post("start?club="+club,{operation:randomUUID(),title:"Unstarted preview",units:"imperial",deferStart:true,
       exercises:[{name:"Bench press",kind:"strength",sets:1,reps:5}]});
     expect(previewResponse.status()).toBe(200);
