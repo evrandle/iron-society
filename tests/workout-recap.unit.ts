@@ -55,7 +55,15 @@ it("reports completed distance-only cardio separately from timed totals",()=>{
   const rows=[run,{...run,id:crypto.randomUUID(),distance:2,seconds:0}];
   expect(recapFacts(draft.parse({units:"imperial",rows}))).toMatchObject({
     distance:3,movingSeconds:1620,
-    movements:[{movement:"Run",kind:"cardio",sets:2,distance:3,untimedDistance:2,movingSeconds:1620}]
+    movements:[{movement:"Run",kind:"cardio",sets:2,distance:3,distanceSeconds:1620,untimedDistance:2,timeOnlySeconds:0}]
+  });
+});
+it("excludes time-only segments from the time associated with a measured distance",()=>{
+  const run={...blankRow({name:"Run",kind:"cardio",sets:1,reps:1,rest:0}),done:true,distance:3,seconds:1620};
+  const rows=[run,{...run,id:crypto.randomUUID(),distance:0,seconds:600}];
+  expect(recapFacts(draft.parse({units:"imperial",rows}))).toMatchObject({
+    distance:3,movingSeconds:2220,
+    movements:[{movement:"Run",kind:"cardio",sets:2,distance:3,distanceSeconds:1620,untimedDistance:0,timeOnlySeconds:600}]
   });
 });
 it("keeps the reps attached to the heaviest set and separates cardio movements",()=>{
@@ -64,8 +72,8 @@ it("keeps the reps attached to the heaviest set and separates cardio movements",
     {...run,id:crypto.randomUUID(),exercise:"Bike",distance:9,seconds:1800}];
   expect(recapFacts(draft.parse({units:"imperial",rows})).movements).toEqual([
     {movement:"Bench press",kind:"strength",sets:2,reps:15,peakLoad:100,peakReps:5},
-    {movement:"Run",kind:"cardio",sets:1,distance:3,untimedDistance:0,movingSeconds:1620},
-    {movement:"Bike",kind:"cardio",sets:1,distance:9,untimedDistance:0,movingSeconds:1800}
+    {movement:"Run",kind:"cardio",sets:1,distance:3,distanceSeconds:1620,untimedDistance:0,timeOnlySeconds:0},
+    {movement:"Bike",kind:"cardio",sets:1,distance:9,distanceSeconds:1800,untimedDistance:0,timeOnlySeconds:0}
   ]);
 });
 it("rotates recap styles and sends only fixed recent phrasing cues, not previous recap text",async()=>{
